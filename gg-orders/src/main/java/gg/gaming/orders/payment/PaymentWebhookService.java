@@ -129,8 +129,16 @@ public class PaymentWebhookService {
     }
     long orderId = order.get().getId();
 
-    // charge.refunded means the refund succeeded. charge.refund.updated carries a status.
-    String status = EVENT_REFUNDED.equals(type) ? "succeeded" : object.path("status").asText("");
+    // charge.refunded fires when a refund is *created*, which can itself be "pending" — it does
+    // NOT mean the refund succeeded. The Charge's own top-level status reflects the charge, not
+    // the refund, so the real refund status is read from the nested refunds list (the refund that
+    // triggered this event is always refunds.data[0]). Older API versions that don't expand the
+    // list fall back to "succeeded", the pre-expansion assumption.
+    // charge.refund.updated carries the refund's status directly.
+    String status =
+        EVENT_REFUNDED.equals(type)
+            ? object.path("refunds").path("data").path(0).path("status").asText("succeeded")
+            : object.path("status").asText("");
     switch (status) {
       case "succeeded" -> cancellation.confirmRefund(orderId);
       case "failed", "canceled" -> cancellation.failRefund(orderId, "refund_" + status);

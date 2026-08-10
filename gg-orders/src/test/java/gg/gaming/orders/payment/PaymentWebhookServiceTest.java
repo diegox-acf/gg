@@ -1,9 +1,11 @@
 package gg.gaming.orders.payment;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -79,6 +81,22 @@ class PaymentWebhookServiceTest {
     service.handle(payload, validSignature(payload));
 
     verify(cancellation).confirmRefund(99L);
+    verify(events).save(any()); // process-then-record: the audit row is written too
+  }
+
+  @Test
+  void aChargeRefundedWithAPendingNestedRefundDoesNothing() {
+    givenOrder(99L, "pi_abc");
+    // charge.refunded fires when the refund is *created*, not necessarily settled — the Charge's
+    // own top-level status is "succeeded" (the charge itself succeeded), but the nested refund
+    // that triggered this event is still "pending". Trusting the Charge status here is the trap:
+    // it would prematurely CANCEL the order and return stock before the refund actually completes.
+    String payload = chargeRefundedPayload("evt_1b", "pi_abc", "pending");
+
+    service.handle(payload, validSignature(payload));
+
+    verifyNoInteractions(cancellation);
+    verify(events, never()).save(any());
   }
 
   @Test
@@ -99,6 +117,7 @@ class PaymentWebhookServiceTest {
     service.handle(payload, validSignature(payload));
 
     verifyNoInteractions(cancellation);
+    verify(events, never()).save(any()); // a later terminal update carries a different event id
   }
 
   @Test
@@ -121,6 +140,18 @@ class PaymentWebhookServiceTest {
     verifyNoInteractions(cancellation);
   }
 
+  @Test
+  void aRefundWithNoPaymentIntentIsIgnoredNotThrown() {
+    // A legacy/non-PaymentIntent charge in a shared test-mode account carries no payment_intent —
+    // must be acknowledged (not thrown), same as an unknown PaymentIntent.
+    String payload = chargeRefundedPayloadWithNullPaymentIntent("evt_10");
+
+    service.handle(payload, validSignature(payload));
+
+    verifyNoInteractions(cancellation);
+    verify(events, never()).save(any());
+  }
+
   /** Stubs {@code orders.findByPaymentIntentId} to resolve the given PaymentIntent to an order. */
   private void givenOrder(long orderId, String paymentIntentId) {
     Order order = mock(Order.class);
@@ -130,9 +161,20 @@ class PaymentWebhookServiceTest {
 
   /**
    * A {@code charge.refunded} event payload, modeled on Stripe's documented shape: {@code
-   * data.object} is a Charge, carrying {@code payment_intent} and a nested {@code refunds} list.
+   * data.object} is a Charge, carrying {@code payment_intent} and a nested {@code refunds} list
+   * whose first entry's {@code status} is "succeeded".
    */
   private static String chargeRefundedPayload(String eventId, String paymentIntentId) {
+    return chargeRefundedPayload(eventId, paymentIntentId, "succeeded");
+  }
+
+  /**
+   * As {@link #chargeRefundedPayload(String, String)}, but with the nested refund's {@code status}
+   * parameterized — {@code charge.refunded} fires when a refund is *created*, so that nested status
+   * is not always "succeeded" (e.g. still "pending" for some payment methods).
+   */
+  private static String chargeRefundedPayload(
+      String eventId, String paymentIntentId, String nestedRefundStatus) {
     return """
         {
           "id": "%s",
@@ -164,7 +206,7 @@ class PaymentWebhookServiceTest {
                     "currency": "usd",
                     "payment_intent": "%s",
                     "reason": null,
-                    "status": "succeeded"
+                    "status": "%s"
                   }
                 ],
                 "has_more": false,
@@ -175,7 +217,57 @@ class PaymentWebhookServiceTest {
           }
         }
         """
-        .formatted(eventId, paymentIntentId, paymentIntentId);
+        .formatted(eventId, paymentIntentId, paymentIntentId, nestedRefundStatus);
+  }
+
+  /**
+   * A {@code charge.refunded} payload for a Charge with no {@code payment_intent} at all (a
+   * legacy/non-PaymentIntent charge) — {@code payment_intent} is {@code null}, not merely absent.
+   */
+  private static String chargeRefundedPayloadWithNullPaymentIntent(String eventId) {
+    return """
+        {
+          "id": "%s",
+          "object": "event",
+          "api_version": "2024-06-20",
+          "created": 1685904451,
+          "type": "charge.refunded",
+          "livemode": false,
+          "pending_webhooks": 1,
+          "data": {
+            "object": {
+              "id": "ch_legacyNoPaymentIntent",
+              "object": "charge",
+              "amount": 2000,
+              "amount_captured": 2000,
+              "amount_refunded": 2000,
+              "currency": "usd",
+              "payment_intent": null,
+              "refunded": true,
+              "status": "succeeded",
+              "refunds": {
+                "object": "list",
+                "data": [
+                  {
+                    "id": "re_legacyNoPaymentIntent",
+                    "object": "refund",
+                    "amount": 2000,
+                    "charge": "ch_legacyNoPaymentIntent",
+                    "currency": "usd",
+                    "payment_intent": null,
+                    "reason": null,
+                    "status": "succeeded"
+                  }
+                ],
+                "has_more": false,
+                "total_count": 1,
+                "url": "/v1/charges/ch_legacyNoPaymentIntent/refunds"
+              }
+            }
+          }
+        }
+        """
+        .formatted(eventId);
   }
 
   /**
