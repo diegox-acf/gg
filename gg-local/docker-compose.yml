@@ -184,19 +184,21 @@ services:
   # Kafka → Kafka UI above (:8090).
   # ───────────────────────────────────────────────────────────────
 
-  # Postgres browser → http://localhost:8091. Log in with the POSTGRES_USER/PASSWORD;
-  # switch "Server" to postgres-catalog / postgres-inventory / postgres-orders /
-  # postgres-keycloak to inspect each service's private DB.
-  adminer:
-    image: adminer:5
+  # Postgres browser → http://localhost:8091. Sessions mode + pre-registered
+  # bookmarks: pick catalog / inventory / orders / keycloak from the connect screen
+  # (bookmark files in ./pgweb/bookmarks). Args append to the image entrypoint.
+  pgweb:
+    image: sosedoff/pgweb:latest
     ports:
-      - "8091:8080"
-    environment:
-      ADMINER_DEFAULT_SERVER: postgres-catalog
+      - "8091:8081"
+    command: ["--sessions", "--bookmarks-dir=/bookmarks"]
+    volumes:
+      - ./pgweb/bookmarks:/bookmarks:ro
     depends_on:
       - postgres-catalog
       - postgres-inventory
       - postgres-orders
+      - postgres-keycloak
 
   # Redis browser → http://localhost:8092 (auto-connects to the cart/session Redis).
   redis-commander:

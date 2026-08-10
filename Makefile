@@ -72,7 +72,7 @@ up:
 	@echo "  Admin console   http://localhost:3002   (admin / admin12345)"
 	@echo "  Keycloak admin  http://localhost:8081   (admin / admin)"
 	@echo "  Kafka UI        http://localhost:8090"
-	@echo "  Adminer (PG)    http://localhost:8091"
+	@echo "  pgweb (PG)      http://localhost:8091"
 	@echo "  Redis Commander http://localhost:8092"
 
 # Stop the whole stack, keeping data volumes (use `make infra-down` for a full
