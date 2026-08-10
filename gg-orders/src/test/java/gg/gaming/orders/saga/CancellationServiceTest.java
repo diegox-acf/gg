@@ -1,0 +1,169 @@
+package gg.gaming.orders.saga;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import gg.gaming.orders.common.OrderStatus;
+import gg.gaming.orders.order.Order;
+import gg.gaming.orders.order.OrderRepository;
+import gg.gaming.orders.outbox.OutboxEvent;
+import gg.gaming.orders.outbox.OutboxRepository;
+import gg.gaming.orders.payment.PaymentGatewayException;
+import gg.gaming.orders.payment.StripePaymentGateway;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+
+/**
+ * State-machine behaviour of the compensating (cancellation) saga with all collaborators mocked,
+ * mirroring {@link SagaOrchestratorTest}: the {@link
+ * org.springframework.transaction.support.TransactionTemplate} runs its callbacks inline against a
+ * mock transaction manager, so the saga's step transitions mutate the in-memory order directly.
+ */
+class CancellationServiceTest {
+
+  private static final AtomicLong NEXT_ID = new AtomicLong(1);
+
+  private OrderRepository orders;
+  private OutboxRepository outbox;
+  private StripePaymentGateway payments;
+  private CancellationService service;
+
+  @BeforeEach
+  void setUp() {
+    orders = Mockito.mock(OrderRepository.class);
+    outbox = Mockito.mock(OutboxRepository.class);
+    payments = Mockito.mock(StripePaymentGateway.class);
+    PlatformTransactionManager txManager = Mockito.mock(PlatformTransactionManager.class);
+    when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+
+    service = new CancellationService(orders, outbox, payments, new ObjectMapper(), txManager);
+  }
+
+  private Order givenOrder(OrderStatus status, String paymentIntentId) {
+    Order order = new Order("GMR-2026-00001", "user-1", "key-1", "USD");
+    order.setAmounts(20_000, 1_600, 999);
+    long id = NEXT_ID.getAndIncrement();
+    ReflectionTestUtils.setField(order, "id", id);
+    order.setStatus(status);
+    order.setPaymentIntentId(paymentIntentId);
+    when(orders.findById(id)).thenReturn(Optional.of(order));
+    return order;
+  }
+
+  @Test
+  void cancellingAConfirmedOrderMovesItToRefundingAndSubmitsARefund() {
+    Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
+    when(payments.createRefund(order.getId(), "pi_1"))
+        .thenReturn(new StripePaymentGateway.RefundResult("re_1", "pending"));
+
+    OrderStatus result = service.requestCancellation(order.getId(), "damaged", "admin-1");
+
+    assertThat(result).isEqualTo(OrderStatus.REFUNDING);
+    assertThat(order.getCancellationReason()).isEqualTo("damaged");
+    assertThat(order.getCancelledBy()).isEqualTo("admin-1");
+    assertThat(order.getRefundId()).isEqualTo("re_1");
+    verify(outbox, never()).save(any()); // no event until the refund actually succeeds
+  }
+
+  @Test
+  void cancellingANonConfirmedOrderIsRejected() {
+    Order order = givenOrder(OrderStatus.PAYING, "pi_1");
+
+    assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", "admin-1"))
+        .isInstanceOf(OrderNotCancellableException.class);
+    verifyNoInteractions(payments);
+  }
+
+  @Test
+  void cancellingAnAlreadyRefundingOrderIsANoOp() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+
+    assertThat(service.requestCancellation(order.getId(), "why", "admin-1"))
+        .isEqualTo(OrderStatus.REFUNDING);
+    verifyNoInteractions(payments);
+  }
+
+  @Test
+  void aGatewayFailureRevertsTheOrderToConfirmed() {
+    Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
+    when(payments.createRefund(anyLong(), anyString()))
+        .thenThrow(new PaymentGatewayException("boom", null));
+
+    assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", "admin-1"))
+        .isInstanceOf(PaymentGatewayException.class);
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+  }
+
+  @Test
+  void confirmingTheRefundCancelsTheOrderAndEmitsOrderCancelled() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    order.setCancellationReason("damaged");
+
+    service.confirmRefund(order.getId());
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+    assertThat(order.getCancelledAt()).isNotNull();
+    ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
+    verify(outbox).save(captor.capture());
+    assertThat(captor.getValue().getEventType()).isEqualTo("OrderCancelled");
+    assertThat(captor.getValue().getPayload()).contains("\"reason\":\"damaged\"");
+  }
+
+  @Test
+  void confirmingARefundTwiceEmitsOneEvent() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+
+    service.confirmRefund(order.getId());
+    service.confirmRefund(order.getId());
+
+    verify(outbox, times(1)).save(any());
+  }
+
+  @Test
+  void aFailedRefundRevertsToConfirmedWithoutEmitting() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+
+    service.failRefund(order.getId(), "refund_failed");
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void reconcileAppliesTheStripeRefundStatus() {
+    Order succeeded = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    succeeded.setRefundId("re_1");
+    when(payments.getRefundStatus("re_1")).thenReturn("succeeded");
+
+    service.reconcile(succeeded.getId());
+
+    assertThat(succeeded.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+  }
+
+  @Test
+  void reconcileLeavesAPendingRefundAlone() {
+    Order pending = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    pending.setRefundId("re_1");
+    when(payments.getRefundStatus("re_1")).thenReturn("pending");
+
+    service.reconcile(pending.getId());
+
+    assertThat(pending.getStatus()).isEqualTo(OrderStatus.REFUNDING);
+  }
+}
