@@ -2,6 +2,7 @@ package gg.gaming.orders.admin;
 
 import gg.gaming.orders.common.OrderStatus;
 import gg.gaming.orders.order.Order;
+import gg.gaming.orders.order.OrderNotFoundException;
 import gg.gaming.orders.order.OrderRepository;
 import jakarta.persistence.criteria.Predicate;
 import java.time.Instant;
@@ -49,6 +50,15 @@ public class AdminOrderService {
       }
       return cb.and(predicates.toArray(new Predicate[0]));
     };
+  }
+
+  /** Single-order admin view, reusing the list row shape. Throws if the order doesn't exist. */
+  @Transactional(readOnly = true)
+  public OrderSummaryResponse getOrderSummary(long id) {
+    return orders
+        .findById(id)
+        .map(OrderSummaryResponse::from)
+        .orElseThrow(() -> new OrderNotFoundException(id));
   }
 
   @Transactional(readOnly = true)
