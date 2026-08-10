@@ -64,6 +64,18 @@ public class Order {
   @Column(name = "payment_intent_id")
   private String paymentIntentId;
 
+  @Column(name = "refund_id")
+  private String refundId;
+
+  @Column(name = "cancelled_at")
+  private Instant cancelledAt;
+
+  @Column(name = "cancellation_reason")
+  private String cancellationReason;
+
+  @Column(name = "cancelled_by")
+  private String cancelledBy;
+
   @Column(name = "idempotency_key", nullable = false, updatable = false)
   private String idempotencyKey;
 
@@ -172,6 +184,39 @@ public class Order {
 
   public String getPaymentIntentId() {
     return paymentIntentId;
+  }
+
+  /** Stripe Refund id, set when an admin cancels a CONFIRMED order (ADR-023). */
+  public void setRefundId(String refundId) {
+    this.refundId = refundId;
+  }
+
+  public String getRefundId() {
+    return refundId;
+  }
+
+  public void setCancelledAt(Instant cancelledAt) {
+    this.cancelledAt = cancelledAt;
+  }
+
+  public Instant getCancelledAt() {
+    return cancelledAt;
+  }
+
+  public void setCancellationReason(String cancellationReason) {
+    this.cancellationReason = cancellationReason;
+  }
+
+  public String getCancellationReason() {
+    return cancellationReason;
+  }
+
+  public void setCancelledBy(String cancelledBy) {
+    this.cancelledBy = cancelledBy;
+  }
+
+  public String getCancelledBy() {
+    return cancelledBy;
   }
 
   public long getSubtotalCents() {

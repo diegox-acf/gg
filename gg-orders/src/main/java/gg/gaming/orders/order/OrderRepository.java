@@ -19,6 +19,9 @@ public interface OrderRepository
   @EntityGraph(attributePaths = "lineItems")
   Optional<Order> findByIdempotencyKey(String idempotencyKey);
 
+  /** Refund webhooks carry the PaymentIntent id, not our order id. */
+  Optional<Order> findByPaymentIntentId(String paymentIntentId);
+
   @EntityGraph(attributePaths = "lineItems")
   Optional<Order> findWithItemsById(Long id);
 
