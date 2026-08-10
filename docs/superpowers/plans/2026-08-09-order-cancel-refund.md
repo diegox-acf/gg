@@ -839,7 +839,8 @@ void aDuplicateRefundWebhookIsANoOp() {
   givenOrder(99L, "pi_abc");
   when(events.existsByStripeEventId("evt_1")).thenReturn(true);
 
-  service.handle(chargeRefundedPayload("evt_1", "pi_abc"), validSignature(...));
+  String payload = chargeRefundedPayload("evt_1", "pi_abc");
+  service.handle(payload, validSignature(payload));
 
   verifyNoInteractions(cancellation);
 }
@@ -963,17 +964,39 @@ Expected: FAIL — `REFUNDING` is not in the scan and `cancellation` is not inje
 
 - [ ] **Step 3: Implement**
 
-Inject `CancellationService`. Add `REFUNDING` to the status set the worker scans, and route by status:
+Inject `CancellationService`. Add a status-bearing projection to `OrderRepository` so the routing decision is made on real state rather than on which query returned the id:
 
 ```java
-      if (status == OrderStatus.REFUNDING) {
-        cancellation.reconcile(orderId);
-      } else {
-        saga.recover(orderId);
-      }
+  /** Non-terminal orders and their statuses — the recovery worker's work set. */
+  @Query("SELECT o.id AS id, o.status AS status FROM Order o WHERE o.status IN :statuses")
+  List<IdAndStatus> findIdAndStatusByStatusIn(Collection<OrderStatus> statuses);
+
+  /** Projection for {@link #findIdAndStatusByStatusIn(Collection)}. */
+  interface IdAndStatus {
+    long getId();
+
+    OrderStatus getStatus();
+  }
 ```
 
-Fetch the status alongside the id (either widen the query to a projection or call `orders.findById`), so the routing decision is made on real state.
+In the worker, scan the wider set and route:
+
+```java
+  private static final Set<OrderStatus> RECOVERABLE =
+      EnumSet.of(OrderStatus.PENDING, OrderStatus.RESERVING, OrderStatus.PAYING,
+                 OrderStatus.REFUNDING);
+
+  // …inside recoverStuckOrders(), replacing the findIdsByStatusIn loop:
+  for (OrderRepository.IdAndStatus row : orders.findIdAndStatusByStatusIn(RECOVERABLE)) {
+    if (row.getStatus() == OrderStatus.REFUNDING) {
+      cancellation.reconcile(row.getId());
+    } else {
+      saga.recover(row.getId());
+    }
+  }
+```
+
+Keep `findIdsByStatusIn` if other callers use it; otherwise remove it so there is one work-set query.
 
 - [ ] **Step 4: Run the tests**
 
@@ -1441,14 +1464,90 @@ export async function cancelOrderAction(
 
 - [ ] **Step 4: Build the confirm panel**
 
-`cancel-order-button.tsx` — a client component holding `useState` for open/reason/pending. **No `window.confirm`.** Requirements:
+`cancel-order-button.tsx` — a client component. **No `window.confirm`** (it blocks the browser automation used for verification).
 
-- Collapsed: a "Cancel & refund" button.
-- Expanded: the refund amount stated in full (`Refund $1,247.98 to the customer's card — this cannot be undone.`), a required reason `<textarea>`, "Confirm refund" and "Keep order" buttons.
-- Confirm is disabled while the reason is blank or a request is in flight.
-- On `{ ok: false }`, render the error inline; do not collapse.
+```tsx
+"use client";
 
-Props: `{ orderId: number; totalCents: number; currency: string }`.
+import { useState, useTransition } from "react";
+import { cancelOrderAction } from "@/lib/actions/orders";
+import { formatCents } from "@/lib/format";
+
+// Two-step destructive action, matching DeleteProductButton: the collapsed button
+// arms an inline panel rather than firing the refund on first click.
+export function CancelOrderButton({
+  orderId,
+  totalCents,
+  currency,
+}: {
+  orderId: number;
+  totalCents: number;
+  currency: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="border border-danger/60 px-4 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.1em] text-danger transition-colors hover:bg-danger/10 clip-cyber-btn"
+      >
+        Cancel &amp; refund
+      </button>
+    );
+  }
+
+  const submit = () => {
+    setError(null);
+    startTransition(async () => {
+      const result = await cancelOrderAction(orderId, reason);
+      if (result.ok) setOpen(false);
+      else setError(result.error);
+    });
+  };
+
+  return (
+    <div className="w-full border border-danger/40 bg-danger/5 p-4">
+      <p className="font-body text-[13px] text-fg-1">
+        Refund {formatCents(totalCents, currency)} to the customer&apos;s card and return the
+        stock. This cannot be undone.
+      </p>
+      <textarea
+        value={reason}
+        onChange={(e) => setReason(e.target.value)}
+        placeholder="Reason (required)"
+        rows={2}
+        className="mt-3 w-full border border-border bg-surface px-3 py-2 font-body text-[13px] text-fg-1 placeholder:text-fg-3"
+      />
+      {error && <p className="mt-2 font-body text-[12px] text-danger">{error}</p>}
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          onClick={submit}
+          disabled={pending || !reason.trim()}
+          className="border border-danger bg-danger/10 px-4 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.1em] text-danger transition-colors hover:bg-danger/20 disabled:opacity-40 clip-cyber-btn"
+        >
+          {pending ? "Refunding…" : "Confirm refund"}
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          disabled={pending}
+          className="border border-border-strong px-4 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.1em] text-fg-2 transition-colors hover:text-fg-1 disabled:opacity-40 clip-cyber-btn"
+        >
+          Keep order
+        </button>
+      </div>
+    </div>
+  );
+}
+```
+
+Check the danger/border token names against `apps/admin/app/globals.css` before writing — use whatever that file actually defines.
 
 - [ ] **Step 5: Wire it into the order detail page**
 
