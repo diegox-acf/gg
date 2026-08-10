@@ -91,6 +91,26 @@ export function fetchProduct(id: number) {
   return getJSON<{ product: CatalogProduct }>(`/v1/products/${id}`);
 }
 
+// All products, following the catalog's keyset pagination (page_size capped at 100).
+// Used to build a product-name lookup for the inventory view.
+export async function fetchAllProducts(): Promise<CatalogProduct[]> {
+  const all: CatalogProduct[] = [];
+  let token = "";
+  // Bounded loop guards against an unexpected non-terminating cursor.
+  for (let i = 0; i < 100; i++) {
+    const qs = new URLSearchParams({ page_size: "100" });
+    if (token) qs.set("page_token", token);
+    const res = await getJSON<{
+      products: CatalogProduct[] | null;
+      next_page_token: string;
+    }>(`/v1/products?${qs.toString()}`);
+    if (res.products?.length) all.push(...res.products);
+    if (!res.next_page_token) break;
+    token = res.next_page_token;
+  }
+  return all;
+}
+
 // ── Admin writes (forward X-User-Roles; backend requires the admin role) ──
 
 async function writeProduct(
