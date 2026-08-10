@@ -3,8 +3,10 @@ package gg.gaming.orders.payment;
 import com.stripe.Stripe;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
+import com.stripe.model.Refund;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
+import com.stripe.param.RefundCreateParams;
 import gg.gaming.orders.config.PaymentProperties;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -29,6 +31,9 @@ public class StripePaymentGateway {
    * (handed to the browser to confirm).
    */
   public record PaymentIntentResult(String id, String clientSecret) {}
+
+  /** The bits of a created Refund the saga needs: its id (persisted) and current status. */
+  public record RefundResult(String id, String status) {}
 
   private static final Logger log = LoggerFactory.getLogger(StripePaymentGateway.class);
 
@@ -90,6 +95,46 @@ public class StripePaymentGateway {
     } catch (StripeException e) {
       throw new PaymentGatewayException(
           "stripe retrievePaymentIntent failed: " + e.getMessage(), e);
+    }
+  }
+
+  static String refundIdempotencyKey(long orderId) {
+    return "order-" + orderId + "-refund";
+  }
+
+  /**
+   * Refunds a PaymentIntent in full. Idempotent via {@link #refundIdempotencyKey}: a retried
+   * request returns the same Refund rather than issuing a second one. Throws {@link
+   * PaymentGatewayException} when no refund could be created — no refund means no webhook, so the
+   * caller reverts the order to CONFIRMED.
+   */
+  public RefundResult createRefund(long orderId, String paymentIntentId) {
+    RefundCreateParams params =
+        RefundCreateParams.builder()
+            .setPaymentIntent(paymentIntentId)
+            .putMetadata("order_id", Long.toString(orderId))
+            .build();
+    RequestOptions options =
+        RequestOptions.builder().setIdempotencyKey(refundIdempotencyKey(orderId)).build();
+    try {
+      Refund refund = Refund.create(params, options);
+      log.info(
+          "order {} refund {} created, status={}", orderId, refund.getId(), refund.getStatus());
+      return new RefundResult(refund.getId(), refund.getStatus());
+    } catch (StripeException e) {
+      throw new PaymentGatewayException("stripe createRefund failed: " + e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Current status of a Refund ({@code succeeded}, {@code pending}, {@code failed}, {@code
+   * canceled}). Used by the recovery worker to reconcile an order stuck in REFUNDING.
+   */
+  public String getRefundStatus(String refundId) {
+    try {
+      return Refund.retrieve(refundId).getStatus();
+    } catch (StripeException e) {
+      throw new PaymentGatewayException("stripe retrieveRefund failed: " + e.getMessage(), e);
     }
   }
 }
