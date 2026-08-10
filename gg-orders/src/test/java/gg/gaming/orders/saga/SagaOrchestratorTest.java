@@ -193,6 +193,24 @@ class SagaOrchestratorTest {
     verify(outbox, never()).save(any());
   }
 
+  @Test
+  void confirmedIsNoLongerTerminalButIsStillSettled() {
+    assertThat(SagaOrchestrator.isTerminal(OrderStatus.CONFIRMED)).isFalse();
+    assertThat(SagaOrchestrator.checkoutSettled(OrderStatus.CONFIRMED)).isTrue();
+  }
+
+  @Test
+  void cancelledAndFailedAreTerminal() {
+    assertThat(SagaOrchestrator.isTerminal(OrderStatus.CANCELLED)).isTrue();
+    assertThat(SagaOrchestrator.isTerminal(OrderStatus.FAILED)).isTrue();
+  }
+
+  @Test
+  void refundingIsSettledForCheckoutButNotTerminal() {
+    assertThat(SagaOrchestrator.checkoutSettled(OrderStatus.REFUNDING)).isTrue();
+    assertThat(SagaOrchestrator.isTerminal(OrderStatus.REFUNDING)).isFalse();
+  }
+
   private OutboxEvent savedOutboxEvent() {
     ArgumentCaptor<OutboxEvent> captor = ArgumentCaptor.forClass(OutboxEvent.class);
     verify(outbox).save(captor.capture());
