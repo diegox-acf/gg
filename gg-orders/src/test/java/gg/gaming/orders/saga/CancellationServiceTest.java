@@ -3,6 +3,7 @@ package gg.gaming.orders.saga;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
@@ -63,13 +64,15 @@ class CancellationServiceTest {
     order.setStatus(status);
     order.setPaymentIntentId(paymentIntentId);
     when(orders.findById(id)).thenReturn(Optional.of(order));
+    // CancellationService.confirmRefund locks the row via findByIdForUpdate (finding 2).
+    when(orders.findByIdForUpdate(id)).thenReturn(Optional.of(order));
     return order;
   }
 
   @Test
   void cancellingAConfirmedOrderMovesItToRefundingAndSubmitsARefund() {
     Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
-    when(payments.createRefund(order.getId(), "pi_1"))
+    when(payments.createRefund(order.getId(), "pi_1", 1))
         .thenReturn(new StripePaymentGateway.RefundResult("re_1", "pending"));
 
     OrderStatus result = service.requestCancellation(order.getId(), "damaged", "admin-1");
@@ -78,6 +81,7 @@ class CancellationServiceTest {
     assertThat(order.getCancellationReason()).isEqualTo("damaged");
     assertThat(order.getCancelledBy()).isEqualTo("admin-1");
     assertThat(order.getRefundId()).isEqualTo("re_1");
+    assertThat(order.getRefundAttempts()).isEqualTo(1);
     verify(outbox, never()).save(any()); // no event until the refund actually succeeds
   }
 
@@ -102,12 +106,19 @@ class CancellationServiceTest {
   @Test
   void aGatewayFailureRevertsTheOrderToConfirmed() {
     Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
-    when(payments.createRefund(anyLong(), anyString()))
+    when(payments.createRefund(anyLong(), anyString(), anyInt()))
         .thenThrow(new PaymentGatewayException("boom", null));
 
     assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", "admin-1"))
         .isInstanceOf(PaymentGatewayException.class);
+
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+    // Minor fix: a reverted order carries no trace of the abandoned attempt.
+    assertThat(order.getCancellationReason()).isNull();
+    assertThat(order.getCancelledBy()).isNull();
+    assertThat(order.getRefundId()).isNull();
+    // But the attempt counter must survive the revert — the next attempt needs a fresh key.
+    assertThat(order.getRefundAttempts()).isEqualTo(1);
   }
 
   @Test
@@ -138,10 +149,17 @@ class CancellationServiceTest {
   @Test
   void aFailedRefundRevertsToConfirmedWithoutEmitting() {
     Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    order.setCancellationReason("damaged");
+    order.setCancelledBy("admin-1");
+    order.setRefundId("re_1");
 
     service.failRefund(order.getId(), "refund_failed");
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+    // Minor fix: a reverted order carries no trace of the abandoned attempt.
+    assertThat(order.getCancellationReason()).isNull();
+    assertThat(order.getCancelledBy()).isNull();
+    assertThat(order.getRefundId()).isNull();
     verifyNoInteractions(outbox);
   }
 
@@ -165,5 +183,37 @@ class CancellationServiceTest {
     service.reconcile(pending.getId());
 
     assertThat(pending.getStatus()).isEqualTo(OrderStatus.REFUNDING);
+  }
+
+  // ── Finding 1 (stranded REFUNDING order with no refundId) × Finding 3 (per-attempt key)
+  //    interaction: the resubmit must reuse the current attempt, never increment it. ──
+
+  @Test
+  void reconcileResubmitsAMissingRefundReusingTheCurrentAttemptNumber() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    order.setRefundAttempts(1); // requestCancellation already incremented this to 1
+    when(payments.createRefund(order.getId(), "pi_1", 1))
+        .thenReturn(new StripePaymentGateway.RefundResult("re_1", "pending"));
+
+    service.reconcile(order.getId());
+
+    verify(payments).createRefund(order.getId(), "pi_1", 1);
+    assertThat(order.getRefundId()).isEqualTo("re_1");
+    // Must NOT increment on a resubmit — only requestCancellation starts a new attempt.
+    assertThat(order.getRefundAttempts()).isEqualTo(1);
+  }
+
+  @Test
+  void reconcileResubmitsAMissingRefundAndAppliesItsResult() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    order.setRefundAttempts(2);
+    when(payments.createRefund(order.getId(), "pi_1", 2))
+        .thenReturn(new StripePaymentGateway.RefundResult("re_2", "succeeded"));
+
+    service.reconcile(order.getId());
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+    assertThat(order.getRefundId()).isEqualTo("re_2");
+    verify(outbox).save(any());
   }
 }

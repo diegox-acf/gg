@@ -7,7 +7,8 @@ import org.junit.jupiter.api.Test;
 class StripePaymentGatewayTest {
 
   @Test
-  void refundIdempotencyKeyIsDerivedFromTheOrderId() {
-    assertThat(StripePaymentGateway.refundIdempotencyKey(42L)).isEqualTo("order-42-refund");
+  void refundIdempotencyKeyIsDerivedFromTheOrderIdAndAttempt() {
+    assertThat(StripePaymentGateway.refundIdempotencyKey(42L, 1)).isEqualTo("order-42-refund-1");
+    assertThat(StripePaymentGateway.refundIdempotencyKey(42L, 2)).isEqualTo("order-42-refund-2");
   }
 }

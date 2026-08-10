@@ -1,6 +1,7 @@
 package gg.gaming.orders.order;
 
 import gg.gaming.orders.common.OrderStatus;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -8,6 +9,7 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 
 public interface OrderRepository
@@ -21,6 +23,17 @@ public interface OrderRepository
 
   /** Refund webhooks carry the PaymentIntent id, not our order id. */
   Optional<Order> findByPaymentIntentId(String paymentIntentId);
+
+  /**
+   * Row-locking fetch for {@code CancellationService.confirmRefund} (ADR-023). Without this, an
+   * overlapping refund-succeeded webhook and recovery-worker reconcile can both read REFUNDING,
+   * both pass the guard, and both emit an {@code OrderCancelled} row — Inventory would then return
+   * stock twice. {@code PESSIMISTIC_WRITE} blocks the second caller until the first commits, so it
+   * observes CANCELLED and no-ops instead.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT o FROM Order o WHERE o.id = :id")
+  Optional<Order> findByIdForUpdate(Long id);
 
   @EntityGraph(attributePaths = "lineItems")
   Optional<Order> findWithItemsById(Long id);

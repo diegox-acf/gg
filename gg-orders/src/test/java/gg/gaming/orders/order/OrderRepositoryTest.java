@@ -35,6 +35,14 @@ class OrderRepositoryTest {
   }
 
   @Test
+  void findByIdForUpdateLocksAndReturnsTheOrder() {
+    Order order = orders.save(newPendingOrder());
+    orders.flush();
+
+    assertThat(orders.findByIdForUpdate(order.getId())).map(Order::getId).contains(order.getId());
+  }
+
+  @Test
   void persistsCancellationFields() {
     Order order = orders.save(newPendingOrder());
     order.setStatus(OrderStatus.CANCELLED);
@@ -42,6 +50,7 @@ class OrderRepositoryTest {
     order.setCancelledAt(Instant.parse("2026-08-09T12:00:00Z"));
     order.setCancellationReason("customer changed their mind");
     order.setCancelledBy("admin-user-id");
+    order.setRefundAttempts(1);
     orders.flush();
 
     Order reloaded = orders.findById(order.getId()).orElseThrow();
@@ -49,6 +58,15 @@ class OrderRepositoryTest {
     assertThat(reloaded.getCancellationReason()).isEqualTo("customer changed their mind");
     assertThat(reloaded.getCancelledBy()).isEqualTo("admin-user-id");
     assertThat(reloaded.getCancelledAt()).isEqualTo(Instant.parse("2026-08-09T12:00:00Z"));
+    assertThat(reloaded.getRefundAttempts()).isEqualTo(1);
+  }
+
+  @Test
+  void refundAttemptsDefaultsToZero() {
+    Order order = orders.save(newPendingOrder());
+    orders.flush();
+
+    assertThat(orders.findById(order.getId()).orElseThrow().getRefundAttempts()).isZero();
   }
 
   private Order newPendingOrder() {

@@ -98,24 +98,31 @@ public class StripePaymentGateway {
     }
   }
 
-  static String refundIdempotencyKey(long orderId) {
-    return "order-" + orderId + "-refund";
+  /**
+   * Per-<em>attempt</em> idempotency key (ADR-023): a retried request for the same attempt returns
+   * the same Refund rather than issuing a second one, but a genuinely new attempt (an admin retry
+   * after {@code failRefund} reverted the order) gets a fresh key instead of replaying Stripe's 24h
+   * idempotency cache of the original failure. {@code attempt} is {@code Order.refundAttempts},
+   * incremented once per deliberately-started attempt and never on a recovery re-submit.
+   */
+  static String refundIdempotencyKey(long orderId, int attempt) {
+    return "order-" + orderId + "-refund-" + attempt;
   }
 
   /**
-   * Refunds a PaymentIntent in full. Idempotent via {@link #refundIdempotencyKey}: a retried
-   * request returns the same Refund rather than issuing a second one. Throws {@link
-   * PaymentGatewayException} when no refund could be created — no refund means no webhook, so the
-   * caller reverts the order to CONFIRMED.
+   * Refunds a PaymentIntent in full. Idempotent via {@link #refundIdempotencyKey} for the given
+   * {@code attempt}: a retried request for the same attempt returns the same Refund rather than
+   * issuing a second one. Throws {@link PaymentGatewayException} when no refund could be created —
+   * no refund means no webhook, so the caller reverts the order to CONFIRMED.
    */
-  public RefundResult createRefund(long orderId, String paymentIntentId) {
+  public RefundResult createRefund(long orderId, String paymentIntentId, int attempt) {
     RefundCreateParams params =
         RefundCreateParams.builder()
             .setPaymentIntent(paymentIntentId)
             .putMetadata("order_id", Long.toString(orderId))
             .build();
     RequestOptions options =
-        RequestOptions.builder().setIdempotencyKey(refundIdempotencyKey(orderId)).build();
+        RequestOptions.builder().setIdempotencyKey(refundIdempotencyKey(orderId, attempt)).build();
     try {
       Refund refund = Refund.create(params, options);
       log.info(

@@ -279,6 +279,10 @@ public class SagaOrchestrator {
             Tracing.currentTraceParent()));
   }
 
+  // CancellationService.cancelledPayload is a near-verbatim copy of this method for the
+  // OrderCancelled event. Not shared on purpose — each has its own contract with the Inventory
+  // consumer — but keep them pointing at each other so a shape change to one prompts a look at
+  // the other.
   private String terminalPayload(Order order, String eventType, String reason) {
     Map<String, Object> payload = new LinkedHashMap<>();
     payload.put("order_id", order.getId());
