@@ -187,7 +187,7 @@ class CancellationServiceTest {
     order.setCancelledBy("admin-1");
     order.setRefundId("re_1");
 
-    service.failRefund(order.getId(), "refund_failed");
+    service.failRefund(order.getId(), "re_1", "refund_failed");
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
     // Minor fix: a reverted order carries no trace of the abandoned attempt.
@@ -195,6 +195,41 @@ class CancellationServiceTest {
     assertThat(order.getCancelledBy()).isNull();
     assertThat(order.getRefundId()).isNull();
     verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void aRefundFailingAfterCancellation_isRecordedOnce_andTheOrderStaysCancelled() {
+    Order order = givenOrder(OrderStatus.CANCELLED, "pi_1");
+    order.setCancellationReason("damaged");
+    order.setRefundId("re_1");
+
+    // Stripe reports one failure as several events.
+    service.failRefund(order.getId(), "re_1", "refund_failed:expired_or_canceled_card");
+    service.failRefund(order.getId(), "re_1", "refund_failed");
+
+    assertThat(order.getRefundFailure()).isEqualTo("refund_failed:expired_or_canceled_card");
+    // The stock went back when it was cancelled and may be sold again: nothing is undone.
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+    assertThat(order.getCancellationReason()).isEqualTo("damaged");
+    assertThat(order.getRefundId()).isEqualTo("re_1");
+    verifyNoInteractions(outbox);
+    ArgumentCaptor<AuditEntry> entry = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditLog, times(1)).save(entry.capture());
+    assertThat(entry.getValue().getAction()).isEqualTo(AuditLog.REFUND_FAILED);
+    assertThat(entry.getValue().getDetails())
+        .containsEntry("reason", "refund_failed:expired_or_canceled_card")
+        .containsEntry("after_cancellation", true);
+  }
+
+  @Test
+  void anotherRefundFailingDoesNotTouchACancelledOrder() {
+    Order order = givenOrder(OrderStatus.CANCELLED, "pi_1");
+    order.setRefundId("re_1");
+
+    service.failRefund(order.getId(), "re_other", "refund_failed");
+
+    assertThat(order.getRefundFailure()).isNull();
+    verifyNoInteractions(auditLog, outbox);
   }
 
   @Test

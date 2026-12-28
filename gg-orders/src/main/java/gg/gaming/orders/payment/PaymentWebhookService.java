@@ -157,7 +157,8 @@ public class PaymentWebhookService {
     switch (status) {
       case "succeeded" -> cancellation.confirmRefund(orderId, refund.path("id").asText(null));
       case "failed", "canceled" ->
-          cancellation.failRefund(orderId, refundFailureReason(status, refund));
+          cancellation.failRefund(
+              orderId, refund.path("id").asText(null), refundFailureReason(status, refund));
       default -> {
         log.info("refund webhook {} status={} — no transition", event.getId(), status);
         return; // don't record: a later terminal update carries a different event id anyway

@@ -88,7 +88,7 @@ CREATE INDEX idx_audit_log_entity ON audit_log (entity_type, entity_id, id DESC)
 | Inventory | `stock.restocked` | `quantity`, resulting `available` |
 | Orders | `order.cancel_requested` | `reason`, `amount_cents`, `currency`, `attempt` |
 | Orders | `order.cancelled` | `refund_id` |
-| Orders | `order.refund_failed` | `reason` (with Stripe's code if it gave one), `attempt` |
+| Orders | `order.refund_failed` | `reason` (with Stripe's code if it gave one), `attempt`, `after_cancellation` if it was already cancelled |
 
 **Notes:**
 - Written in the same transaction as the change it describes.
@@ -120,6 +120,7 @@ CREATE TABLE orders (
     -- Cancellation (ADR-023)
     refund_id            VARCHAR(100),
     refund_attempts      INT          NOT NULL DEFAULT 0,
+    refund_failure       VARCHAR(255),                   -- refund failed after CANCELLED (ADR-028)
     cancelled_at         TIMESTAMPTZ,
     cancellation_reason  VARCHAR(500),
     cancelled_by         VARCHAR(255),

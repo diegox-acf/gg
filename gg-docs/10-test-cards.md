@@ -37,8 +37,9 @@ docker run --rm -it \
 It prints a `whsec_…` secret. If it differs from `STRIPE_WEBHOOK_SECRET` in `gg-local/.env`, copy it
 there and run `docker compose up -d orders` in `gg-local/`, or Orders will reject every webhook.
 
-**Without forwarding**, the recovery worker still asks Stripe once a minute, so a successful payment
-is confirmed a little late. A decline is never noticed: the order stays `PAYING`.
+**Without forwarding**, the recovery worker still asks Stripe once a minute, so successful payments
+and refunds are confirmed a little late. Two things are never noticed: a decline (the order stays
+`PAYING`) and a refund that fails late (the order just looks cancelled).
 
 ## Successful payments
 
@@ -78,18 +79,10 @@ Buy with one of these cards, then use **Cancel & Refund** on the order in the ad
 |---|---|---|
 | `4242 4242 4242 4242` | Refund succeeds straight away | `CANCELLED` within seconds, stock returned ✅ |
 | `4000 0000 0000 7726` | Refund starts pending, succeeds later | `REFUNDING`, then `CANCELLED` |
-| `4000 0000 0000 5126` | Refund succeeds, then fails minutes later | `CANCELLED`, and it stays that way (see below) |
+| `4000 0000 0000 5126` | Refund succeeds, then fails minutes later | `CANCELLED`, then a REFUND FAILED notice in the admin console |
 
 ## Other cases
 
 - **Abandoned checkout:** reach the payment step and close the tab. The stock is released after 15
   minutes; the order stays `PAYING` and shows under "Unfinished checkouts" on the Store dashboard.
 - **Refund refused outright:** no test card does this on demand. The Orders tests cover it.
-
-## Known gaps
-
-Found by reading the code while writing this page. Not reproduced yet.
-
-- **A refund that fails after succeeding goes unnoticed.** The order is already `CANCELLED`, so
-  `CancellationService.failRefund` ignores the failure. The customer has no refund, and neither the
-  order nor the audit log says so.

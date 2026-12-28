@@ -42,6 +42,11 @@ const cases: [action: string, details: Record<string, unknown>, expected: string
     "Stripe refused it: charge already refunded · Attempt 2",
   ],
   ["order.refund_failed", { reason: "refund_failed", attempt: 1 }, "No reason given"],
+  [
+    "order.refund_failed",
+    { reason: "refund_failed:declined", attempt: 1, after_cancellation: true },
+    "Declined · After the order was cancelled",
+  ],
   ["something.new", { a: 1 }, ""],
   ["product.updated", {}, ""],
 ];

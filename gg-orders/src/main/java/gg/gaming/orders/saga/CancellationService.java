@@ -121,7 +121,7 @@ public class CancellationService {
     } catch (RefundRejectedException e) {
       // No refund was created, so no webhook will arrive. Put the order back.
       log.warn("order {} — Stripe refused the refund", orderId, e);
-      failRefund(orderId, e.reason());
+      failRefund(orderId, null, e.reason());
       throw e;
     } catch (PaymentGatewayException e) {
       // Stripe may have created the refund. Reverting would make us ignore its webhook: money
@@ -228,11 +228,20 @@ public class CancellationService {
   /**
    * The refund failed or was refused: revert so the admin can retry. The order keeps no trace of
    * the attempt, so the audit log is where the reason stays visible.
+   *
+   * <p>A refund can also fail <em>after</em> Stripe reported it as done, once the order is already
+   * CANCELLED — see {@link #recordLateFailure}.
+   *
+   * @param refundId the refund that failed; null if Stripe refused to create one
    */
-  public void failRefund(long orderId, String reason) {
+  public void failRefund(long orderId, String refundId, String reason) {
     tx.executeWithoutResult(
         status -> {
           Order order = lockedForUpdate(orderId);
+          if (order.getStatus() == CANCELLED) {
+            recordLateFailure(order, refundId, reason);
+            return;
+          }
           if (order.getStatus() != REFUNDING) {
             return;
           }
@@ -249,6 +258,42 @@ public class CancellationService {
                       Map.of("reason", reason, "attempt", order.getRefundAttempts())));
           log.warn("order {} refund failed ({}) — back to CONFIRMED", orderId, reason);
         });
+  }
+
+  /**
+   * The customer was never paid back, although the order was cancelled on the strength of that
+   * refund (ADR-028). The order stays CANCELLED: its stock is back on sale, and Stripe asks for the
+   * customer to be repaid another way rather than for a new refund. Stripe sends several events for
+   * one failure, so only the first is kept.
+   */
+  private void recordLateFailure(Order order, String refundId, String reason) {
+    if (refundId == null
+        || !refundId.equals(order.getRefundId())
+        || order.getRefundFailure() != null) {
+      return;
+    }
+    order.setRefundFailure(reason);
+    Tracing.resume(
+        order.getTraceParent(),
+        "refund failed",
+        order.getId(),
+        () ->
+            audit.record(
+                Actor.SYSTEM,
+                AuditLog.REFUND_FAILED,
+                order,
+                Map.of(
+                    "reason",
+                    reason,
+                    "attempt",
+                    order.getRefundAttempts(),
+                    "after_cancellation",
+                    true)));
+    log.error(
+        "order {} is CANCELLED but its refund {} failed ({}) — repay the customer another way",
+        order.getId(),
+        refundId,
+        reason);
   }
 
   /**
@@ -280,7 +325,7 @@ public class CancellationService {
     } catch (RefundRejectedException e) {
       // The lookup found no refund and Stripe won't create one, so retrying can't help.
       log.warn("recover order {} — Stripe refused the refund", orderId, e);
-      failRefund(orderId, e.reason());
+      failRefund(orderId, null, e.reason());
       return;
     } catch (PaymentGatewayException e) {
       log.warn("recover order {} — could not query Stripe; will retry next scan", orderId, e);
@@ -312,7 +357,7 @@ public class CancellationService {
   private void applyRefundStatus(long orderId, StripePaymentGateway.RefundResult refund) {
     switch (refund.status()) {
       case "succeeded" -> confirmRefund(orderId, refund.id());
-      case "failed", "canceled" -> failRefund(orderId, "refund_" + refund.status());
+      case "failed", "canceled" -> failRefund(orderId, refund.id(), "refund_" + refund.status());
       // "pending" — Stripe is still working. Leave it; the webhook or a later scan resolves it.
       default ->
           log.info("recover order {} — refund {}; leaving REFUNDING", orderId, refund.status());

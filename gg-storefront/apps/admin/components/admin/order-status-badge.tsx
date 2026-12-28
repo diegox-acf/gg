@@ -13,6 +13,18 @@ const VARIANT: Record<OrderStatus, BadgeVariant> = {
   CANCELLED: "neutral",
 };
 
-export function OrderStatusBadge({ status }: { status: OrderStatus }) {
-  return <Badge variant={VARIANT[status]} label={status} />;
+/** `refundFailure`: the order's own field. Set, it means the customer is still owed the refund. */
+export function OrderStatusBadge({
+  status,
+  refundFailure,
+}: {
+  status: OrderStatus;
+  refundFailure?: string | null;
+}) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <Badge variant={VARIANT[status]} label={status} />
+      {refundFailure && <Badge variant="failed" label="REFUND FAILED" />}
+    </span>
+  );
 }

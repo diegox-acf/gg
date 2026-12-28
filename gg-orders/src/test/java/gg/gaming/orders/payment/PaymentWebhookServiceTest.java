@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 class PaymentWebhookServiceTest {
 
   private static final String SECRET = "whsec_test_secret";
+  private static final String REFUND_ID = "re_3NG8Du2eZvKYlo2C0Iz3xHNK";
 
   private static final String DECLINED =
       """
@@ -170,7 +171,7 @@ class PaymentWebhookServiceTest {
 
     service.handle(payload, validSignature(payload));
 
-    verify(cancellation).failRefund(99L, "refund_failed:expired_or_canceled_card");
+    verify(cancellation).failRefund(99L, REFUND_ID, "refund_failed:expired_or_canceled_card");
   }
 
   @Test
@@ -197,7 +198,7 @@ class PaymentWebhookServiceTest {
 
     service.handle(payload, validSignature(payload));
 
-    verify(cancellation).failRefund(99L, "refund_failed");
+    verify(cancellation).failRefund(99L, REFUND_ID, "refund_failed");
   }
 
   @Test

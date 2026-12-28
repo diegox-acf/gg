@@ -48,7 +48,7 @@ class AdminOrderControllerTest {
     when(admin.getOrderSummary(7L))
         .thenReturn(
             new OrderSummaryResponse(
-                7L, "GMR-2026-00007", "admin-1", "REFUNDING", 22_599, "USD", Instant.now()));
+                7L, "GMR-2026-00007", "admin-1", "REFUNDING", 22_599, "USD", Instant.now(), null));
 
     mockMvc
         .perform(

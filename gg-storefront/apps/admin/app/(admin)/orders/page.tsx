@@ -97,7 +97,7 @@ export default async function OrdersPage({
                         {o.user_id}
                       </td>
                       <td className="px-4 py-3">
-                        <OrderStatusBadge status={o.status} />
+                        <OrderStatusBadge status={o.status} refundFailure={o.refund_failure} />
                       </td>
                       <td className="px-4 py-3 text-right font-mono">
                         {formatCents(o.total_cents, o.currency)}

@@ -30,6 +30,8 @@ export interface OrderSummary {
   total_cents: number;
   currency: string;
   created_at: string;
+  /** Set when the refund failed after the order was cancelled: the customer is still owed it. */
+  refund_failure?: string | null;
 }
 
 export interface OrderLineItem {
@@ -64,6 +66,8 @@ export interface Order {
   items: OrderLineItem[];
   shipping: OrderShipping;
   created_at: string;
+  /** Set when the refund failed after the order was cancelled: the customer is still owed it. */
+  refund_failure?: string | null;
 }
 
 export interface PageResponse<T> {

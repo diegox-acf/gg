@@ -122,7 +122,7 @@ class CheckoutTraceTest {
             "cancel",
             () -> cancellation.requestCancellation(orderId, "damaged", new Actor("admin-1", null)));
 
-    inNewTrace("webhook", () -> cancellation.failRefund(orderId, "refund_failed"));
+    inNewTrace("webhook", () -> cancellation.failRefund(orderId, "re_1", "refund_failed"));
 
     assertThat(
             auditLog.findByEntityTypeAndEntityIdAndIdLessThanOrderByIdDesc(

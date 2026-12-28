@@ -1105,3 +1105,39 @@ Orders ignored that success, so the customer was charged and got nothing.
 - **Refund automatically when a FAILED order gets paid:** Rejected as the main fix. The customer
   would still be charged, then wait days for the money.
 - **Change only the storefront:** Rejected. A second tab or a slow request could still pay.
+
+## ADR-028: A refund that fails after the order was cancelled is flagged, not undone
+
+**Status:** Accepted. Extends ADR-023.
+**Date:** 2026-12-28
+
+**Context:**
+Stripe can report a refund as `succeeded` and fail it later, for example because the card was
+closed. By then the order is CANCELLED and its stock is back on sale. ADR-023 only handled a
+failure while the order was REFUNDING, so a later one was ignored: the customer had no money and
+nothing in the system said so.
+
+**Decision:**
+**The order stays CANCELLED and records why the refund failed, in `orders.refund_failure`.**
+
+- The failure is also written to the audit log (`order.refund_failed` with `after_cancellation`)
+  and logged as an error, in the trace of the cancellation.
+- Only a failure of the refund that cancelled the order counts, and only the first event for it.
+- The admin console shows a REFUND FAILED badge in the order list, and on the order a notice that
+  the customer is still owed the money. The Admin dashboard stops counting it as refunded.
+- There is no "retry refund" button. Stripe returns the money to our balance and says to repay the
+  customer another way, because the card is usually the problem.
+
+**Consequences:**
+- An admin can see who is owed money, but can't yet mark it as paid: the notice stays.
+- It depends on the webhook. The recovery worker only checks unfinished orders, so if Stripe's
+  retries also fail to arrive, the failure is missed.
+- The customer's order history still says only CANCELLED.
+
+**Alternatives considered:**
+- **Go back to CONFIRMED, as for an earlier failure:** Rejected. The stock may already be sold to
+  someone else, and the customer was told the order is cancelled.
+- **A new order status:** Rejected. The cancellation is finished and correct; only the repayment is
+  not. A status would have to be handled everywhere statuses are listed.
+- **Polling the refunds of cancelled orders:** Rejected for now. A refund can fail weeks later, so
+  it would mean asking Stripe about every cancelled order for that long.

@@ -63,7 +63,7 @@ function describeChanges(changes: Record<string, unknown>): string {
 }
 
 /** "refund_failed:expired_or_canceled_card" → "Expired or canceled card" */
-function describeRefundFailure(reason: unknown): string | null {
+export function describeRefundFailure(reason: unknown): string | null {
   if (typeof reason !== "string") return null;
   const colon = reason.indexOf(":");
   const code = colon < 0 ? "" : reason.slice(colon + 1);
@@ -99,7 +99,11 @@ export function summarize(entry: Pick<AuditEntry, "action" | "details">): string
     case "order.cancelled":
       return "Refund completed";
     case "order.refund_failed":
-      return join([describeRefundFailure(d.reason), attempt]);
+      return join([
+        describeRefundFailure(d.reason),
+        d.after_cancellation === true && "After the order was cancelled",
+        attempt,
+      ]);
     default:
       return "";
   }
