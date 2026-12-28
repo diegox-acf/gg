@@ -1,18 +1,20 @@
 # GG Storefront
 
-Customer-facing storefront and BFF for gaming.gg — Next.js 15 Turborepo monorepo.
+Storefront and admin console (each with its own BFF) for gaming.gg — Next.js 16 Turborepo monorepo.
 Open Claude Code sessions from this directory for all storefront work.
 
 ## Key paths (relative to this file)
 - Architecture & ADRs: `../gg-docs/` — read before making structural decisions
-- Design system reference: `../gg-gaming-design-system/` — read before writing any UI
+- Design system reference: `../gg-design-system/` — read before writing any UI
 - Design tokens (canonical): `apps/storefront/app/globals.css`
-- Mock data: `apps/storefront/lib/mock-data.ts`
-- Cart store: `apps/storefront/lib/cart-store.ts`
+- Mock data (fallback when Catalog is down): `apps/storefront/lib/mock-data.ts`
+- Cart: `apps/storefront/lib/cart/` (Redis) and `components/cart/cart-provider.tsx` (client mirror)
 
 ## Monorepo structure
 ```
-apps/storefront/     # Next.js 15 app (port 3000)
+apps/storefront/     # Customer store (port 3000)
+apps/admin/          # Admin console, admin role only (port 3002, ADR-022)
+packages/auth/       # @gg/auth — shared Keycloak + Auth.js setup
 packages/ui/         # @gg/ui — shared cn() utility + GG components
 packages/types/      # @gg/types — Protobuf-generated types (Phase 1)
 packages/eslint-config/
@@ -80,7 +82,6 @@ Every page and component must work on mobile (320px) through desktop (1440px).
 - Add components: `npx shadcn@latest add <component>` from `apps/storefront/`
 - `cn()` utility comes from `@gg/ui`, not a local file
 
-## Current build status (Phase 0 / early Phase 1)
-- Mock data in `lib/mock-data.ts` — replace with REST API calls in Phase 1
-- Cart is client-side Zustand only — Redis persistence added in Phase 2
-- Auth not yet wired — checkout redirects are placeholders
+## Current build status
+See `../gg-docs/05-roadmap.md`. Catalog, cart, login, checkout and order history run
+against the real services, and so does the admin console.

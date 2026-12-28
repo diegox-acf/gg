@@ -1,7 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { cancelOrder, OrderCancelError } from "@/lib/orders/admin-client";
+import {
+  cancelOrder,
+  getOrder,
+  OrderCancelError,
+  type OrderStatus,
+} from "@/lib/orders/admin-client";
 
 export interface CancelOrderResult {
   ok: boolean;
@@ -17,6 +22,15 @@ function errorMessage(e: unknown): string {
   }
   // A timeout or an unexpected error: the refund may have gone through, so don't claim it didn't.
   return "Couldn't confirm the cancellation. Check the order status before trying again.";
+}
+
+/** Current status, for polling. Null when it can't be read, so the caller can just try again. */
+export async function getOrderStatusAction(id: number): Promise<OrderStatus | null> {
+  try {
+    return (await getOrder(id)).status;
+  } catch {
+    return null;
+  }
 }
 
 // Admin cancel & refund. Pages are role-gated by the (admin) layout, and the backend

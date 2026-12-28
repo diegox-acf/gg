@@ -1,7 +1,11 @@
 # syntax=docker/dockerfile:1
 
 # ── Stage 1: build ─────────────────────────────────────────────────────────
-FROM golang:1.25-alpine AS builder
+# The builder runs natively and cross-compiles, so no platform needs emulation.
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
 
 WORKDIR /src
 
@@ -11,7 +15,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=arm64 \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -ldflags="-s -w" -trimpath -o /bin/inventory ./cmd/inventory
 
 # ── Stage 2: runtime ───────────────────────────────────────────────────────

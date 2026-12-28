@@ -36,6 +36,14 @@ const variantClasses: Record<ButtonVariant, string> = {
   ].join(" "),
 };
 
+// The label turns transparent while loading, so the spinner needs its own color.
+const spinnerClasses: Record<ButtonVariant, string> = {
+  primary: "text-fg-inverse",
+  secondary: "text-fg-1",
+  ghost: "text-fg-2",
+  danger: "text-white",
+};
+
 const sizeClasses: Record<ButtonSize, string> = {
   sm: "px-4 py-2 text-[10px]",
   md: "px-[22px] py-[11px] text-[11px]",
@@ -62,7 +70,7 @@ export function Button({
         "disabled:opacity-35 disabled:cursor-not-allowed disabled:pointer-events-none",
         variantClasses[variant],
         sizeClasses[size],
-        loading && "text-transparent pointer-events-none",
+        loading && "text-transparent pointer-events-none disabled:opacity-100",
         className,
       )}
       {...rest}
@@ -71,7 +79,10 @@ export function Button({
       {loading && (
         <span
           aria-hidden="true"
-          className="absolute inset-0 m-auto size-[13px] rounded-full border-2 border-current/30 border-t-current animate-[spin_0.6s_linear_infinite]"
+          className={cn(
+            "absolute inset-0 m-auto size-[13px] rounded-full border-2 border-current/30 border-t-current animate-[spin_0.6s_linear_infinite]",
+            spinnerClasses[variant],
+          )}
         />
       )}
     </button>
