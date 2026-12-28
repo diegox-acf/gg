@@ -1,6 +1,7 @@
 package gg.gaming.orders.saga;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -58,6 +59,7 @@ class SagaOrchestratorTest {
     ReflectionTestUtils.setField(order, "id", 7L); // entity isn't persisted in a unit test
     when(orders.findWithItemsById(7L)).thenReturn(Optional.of(order));
     when(orders.findById(7L)).thenReturn(Optional.of(order));
+    when(orders.findByIdForUpdate(7L)).thenReturn(Optional.of(order));
     when(payments.createPaymentIntent(anyLong(), anyLong(), any(), any()))
         .thenReturn(new StripePaymentGateway.PaymentIntentResult("pi_test", "pi_test_secret"));
   }
@@ -88,13 +90,66 @@ class SagaOrchestratorTest {
   }
 
   @Test
-  void failPayment_movesPayingToFailed_andEmitsOrderFailed() {
+  void failPayment_closesThePaymentAtStripe_thenFailsTheOrder() {
     order.setStatus(OrderStatus.PAYING);
+    when(payments.cancelPayment("pi_x"))
+        .thenAnswer(
+            call -> {
+              // Failing first would leave a moment where a FAILED order can still be paid.
+              assertThat(order.getStatus()).isEqualTo(OrderStatus.PAYING);
+              return "canceled";
+            });
 
-    saga.failPayment(7L, "payment_failed:card_declined");
+    saga.failPayment(7L, "pi_x", "payment_failed:card_declined");
 
+    verify(payments).cancelPayment("pi_x");
     assertThat(order.getStatus()).isEqualTo(OrderStatus.FAILED);
     assertThat(savedOutboxEvent().getEventType()).isEqualTo("OrderFailed");
+  }
+
+  @Test
+  void failPayment_whenAnotherCardAlreadyPaid_confirmsTheOrder() {
+    order.setStatus(OrderStatus.PAYING);
+    when(payments.cancelPayment("pi_x")).thenReturn("succeeded");
+
+    saga.failPayment(7L, "pi_x", "payment_failed:card_declined");
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+    assertThat(savedOutboxEvent().getEventType()).isEqualTo("OrderConfirmed");
+  }
+
+  @Test
+  void failPayment_whileAnotherCardIsProcessing_waitsForItsOutcome() {
+    order.setStatus(OrderStatus.PAYING);
+    when(payments.cancelPayment("pi_x")).thenReturn("processing");
+
+    saga.failPayment(7L, "pi_x", "payment_failed:card_declined");
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.PAYING);
+    verify(outbox, never()).save(any());
+  }
+
+  @Test
+  void failPayment_whenStripeIsUnreachable_leavesTheOrderAndReportsIt() {
+    order.setStatus(OrderStatus.PAYING);
+    when(payments.cancelPayment("pi_x")).thenThrow(new PaymentGatewayException("down", null));
+
+    assertThatThrownBy(() -> saga.failPayment(7L, "pi_x", "payment_failed:card_declined"))
+        .isInstanceOf(PaymentGatewayException.class);
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.PAYING);
+    verify(outbox, never()).save(any());
+  }
+
+  @Test
+  void failPayment_afterTheCheckoutSettled_touchesNothing() {
+    order.setStatus(OrderStatus.CONFIRMED);
+
+    saga.failPayment(7L, "pi_x", "payment_failed:card_declined");
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+    verify(payments, never()).cancelPayment(any());
+    verify(outbox, never()).save(any());
   }
 
   @Test

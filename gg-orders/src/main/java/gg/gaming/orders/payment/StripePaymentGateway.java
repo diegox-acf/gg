@@ -109,6 +109,23 @@ public class StripePaymentGateway {
   }
 
   /**
+   * Closes a PaymentIntent so no card can pay it any more, and returns its resulting status: {@code
+   * canceled}, or whatever it already was if Stripe can't cancel it ({@code succeeded} when the
+   * customer paid with another card first). Safe to repeat. Throws {@link PaymentGatewayException}
+   * when the outcome is unknown.
+   */
+  public String cancelPayment(String paymentIntentId) {
+    try {
+      return PaymentIntent.retrieve(paymentIntentId).cancel().getStatus();
+    } catch (InvalidRequestException e) {
+      // Already canceled, or past the point where it can be: its own status says which.
+      return getPaymentStatus(paymentIntentId);
+    } catch (StripeException e) {
+      throw new PaymentGatewayException("stripe cancelPaymentIntent failed: " + e.getMessage(), e);
+    }
+  }
+
+  /**
    * Per-<em>attempt</em> idempotency key (ADR-023): a retried request for the same attempt returns
    * the same Refund rather than issuing a second one, but a genuinely new attempt (an admin retry
    * after {@code failRefund} reverted the order) gets a fresh key instead of replaying Stripe's 24h

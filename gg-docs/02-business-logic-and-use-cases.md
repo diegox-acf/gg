@@ -164,9 +164,9 @@ sequenceDiagram
 
 **Payment declined:**
 - Stripe returns card_declined.
-- Orders transitions to FAILED, publishes OrderFailed.
+- Orders closes the payment at Stripe, then transitions to FAILED and publishes OrderFailed (ADR-027).
 - Inventory consumes OrderFailed, releases reservation (decrements reserved, re-increments available).
-- User sees error, can retry with different payment method.
+- User sees error, can retry with a different payment method, which creates a new order.
 
 **Service crash mid-saga:**
 - Orders row persists with intermediate status (e.g. RESERVING).

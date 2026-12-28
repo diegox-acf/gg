@@ -1068,3 +1068,40 @@ duration come from traces.**
   service and database for two dashboards is not worth it here.
 - **The admin REST endpoints as a data source:** Rejected. Grafana would need an admin identity,
   and the endpoints are paged for screens, not aggregated by time.
+
+## ADR-027: A declined payment is closed at Stripe before the order fails
+
+**Status:** Accepted. Refines ADR-020, which still holds: a decline is final for the order.
+**Date:** 2026-12-28
+
+**Context:**
+A decline marks the order FAILED and releases its stock. Stripe sees it differently: a declined
+PaymentIntent goes back to `requires_payment_method` and accepts another card. The payment form
+stayed open too, so a customer could pay with a second card for an order that had already failed.
+Orders ignored that success, so the customer was charged and got nothing.
+
+**Decision:**
+**Orders cancels the PaymentIntent first, and fails the order only once Stripe says it is
+`canceled`.**
+
+- If Stripe answers `succeeded`, a second card got there first. The stock is still reserved, so the
+  order is confirmed.
+- If another card is still being processed, the order stays in PAYING until that card's own webhook.
+- If Stripe can't be reached, nothing changes and the webhook returns 500, so Stripe sends it again.
+- The final step of a checkout locks the order row. The decline and the success can now both confirm
+  the same order, and without the lock each one published an `OrderConfirmed`.
+- After a decline the storefront replaces the card form with "Try Another Card", which creates a new
+  order. A mistake caught before anything reaches the bank leaves the form open.
+
+**Consequences:**
+- An order that failed because of a decline can't be charged afterwards.
+- Every declined card leaves a FAILED order, and each retry reserves the stock again. If the
+  customer retries before the first reservation is released, the last unit can briefly look sold out.
+- A decline now makes two calls to Stripe inside the webhook.
+
+**Alternatives considered:**
+- **Keep the order in PAYING so the same payment can be retried:** Rejected. It is smoother for the
+  customer, but contradicts ADR-020 and leaves nothing to end the order if they give up.
+- **Refund automatically when a FAILED order gets paid:** Rejected as the main fix. The customer
+  would still be charged, then wait days for the money.
+- **Change only the storefront:** Rejected. A second tab or a slow request could still pay.
