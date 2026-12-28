@@ -14,6 +14,7 @@ import gg.gaming.orders.order.OrderRepository;
 import gg.gaming.orders.outbox.OutboxEvent;
 import gg.gaming.orders.outbox.OutboxRepository;
 import gg.gaming.orders.payment.PaymentGatewayException;
+import gg.gaming.orders.payment.RefundRejectedException;
 import gg.gaming.orders.payment.StripePaymentGateway;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -27,7 +28,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * Drives the compensating saga (ADR-023): {@code CONFIRMED → REFUNDING → CANCELLED}. The refund is
  * submitted to Stripe and the terminal transition is made by the refund webhook (ADR-020's stance,
- * extended to refunds); a failed refund reverts to CONFIRMED so the admin can retry.
+ * extended to refunds); a failed or refused refund reverts to CONFIRMED so the admin can retry. If
+ * the outcome of the submission is unknown (a timeout, a 5xx), the order stays REFUNDING, because
+ * the money may already be on its way back.
  *
  * <p>Stock returns exactly once, on entry to CANCELLED — the {@code OrderCancelled} outbox row is
  * written in the same transaction as the status change (ADR-006), so there is never a window where
@@ -39,10 +42,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       recovery-worker {@link #reconcile} can race. {@link #confirmRefund} locks the row ({@link
  *       OrderRepository#findByIdForUpdate}) so the second caller blocks until the first commits,
  *       then observes CANCELLED and no-ops instead of emitting a second event.
- *   <li><b>A crash between {@code createRefund} succeeding and the refund id being persisted</b> —
- *       {@link #reconcile} on a REFUNDING order with no {@code refundId} re-submits rather than
- *       giving up, relying on Stripe's per-attempt idempotency key to return the original refund
- *       instead of creating a second one (see {@link #resubmitMissingRefund}).
+ *   <li><b>A refund whose id was never persisted</b> — a crash right after {@code createRefund}, or
+ *       a submission with an unknown outcome. {@link #reconcile} looks the refund up at Stripe and
+ *       only re-submits if there is none, under the same per-attempt idempotency key so it can't
+ *       create a second one (see {@link #settleMissingRefund}).
  * </ul>
  *
  * <p>Lives beside {@link SagaOrchestrator} rather than inside it: the checkout saga and this
@@ -90,8 +93,8 @@ public class CancellationService {
    * {@link OrderNotCancellableException} from any other state.
    *
    * <p>{@code Order.refundAttempts} is incremented here, and only here — this is the one place a
-   * new attempt is deliberately started. {@link #resubmitMissingRefund} reuses the same number so
-   * it never mints a second live refund for one attempt.
+   * new attempt is deliberately started. {@link #settleMissingRefund} reuses the same number so it
+   * never mints a second live refund for one attempt.
    */
   public OrderStatus requestCancellation(long orderId, String reason, String actor) {
     BeginOutcome begin = tx.execute(status -> beginRefund(orderId, reason, actor));
@@ -106,11 +109,16 @@ public class CancellationService {
       log.info(
           "order {} REFUNDING — refund {} submitted ({})", orderId, refund.id(), refund.status());
       return REFUNDING;
-    } catch (PaymentGatewayException e) {
+    } catch (RefundRejectedException e) {
       // No refund was created, so no webhook will arrive. Put the order back.
-      log.warn("order {} refund submission failed — reverting to CONFIRMED", orderId, e);
-      tx.executeWithoutResult(status -> revertToConfirmed(managed(orderId)));
+      log.warn("order {} — Stripe refused the refund", orderId, e);
+      failRefund(orderId, "refund_rejected");
       throw e;
+    } catch (PaymentGatewayException e) {
+      // Stripe may have created the refund. Reverting would make us ignore its webhook: money
+      // returned, order still CONFIRMED, stock never returned. The recovery worker settles it.
+      log.warn("order {} refund outcome unknown — staying REFUNDING", orderId, e);
+      return REFUNDING;
     }
   }
 
@@ -167,7 +175,7 @@ public class CancellationService {
         });
   }
 
-  /** Webhook entry point for a failed refund: revert so the admin can retry. */
+  /** The refund failed or was refused: revert so the admin can retry. */
   public void failRefund(long orderId, String reason) {
     tx.executeWithoutResult(
         status -> {
@@ -203,8 +211,13 @@ public class CancellationService {
     try {
       status =
           order.getRefundId() == null
-              ? resubmitMissingRefund(orderId, order)
+              ? settleMissingRefund(orderId, order)
               : payments.getRefundStatus(order.getRefundId());
+    } catch (RefundRejectedException e) {
+      // The lookup found no refund and Stripe won't create one, so retrying can't help.
+      log.warn("recover order {} — Stripe refused the refund", orderId, e);
+      failRefund(orderId, "refund_rejected");
+      return;
     } catch (PaymentGatewayException e) {
       log.warn("recover order {} — could not query Stripe; will retry next scan", orderId, e);
       return;
@@ -213,18 +226,21 @@ public class CancellationService {
   }
 
   /**
-   * A REFUNDING order with no {@code refundId} means the process died between {@code createRefund}
-   * succeeding at Stripe and {@link #requestCancellation}'s second transaction persisting the id —
-   * otherwise unrecoverable without a manual DB edit. Re-submits reusing the CURRENT {@code
-   * refundAttempts} (never incrementing it here): that keeps the same Stripe idempotency key as the
-   * original request, so this returns the refund that already exists instead of creating a second
-   * one and refunding the customer twice.
+   * A REFUNDING order with no {@code refundId} means we never learned what Stripe did: the process
+   * died before persisting the id, or the submission timed out or hit a 5xx. Looks the refund up
+   * first, and re-submits only if this attempt created none. The re-submit reuses the CURRENT
+   * {@code refundAttempts} (never incrementing it here), which keeps the same Stripe idempotency
+   * key: if the original request is still in flight, this returns its refund instead of creating a
+   * second one and refunding the customer twice.
    */
-  private String resubmitMissingRefund(long orderId, Order order) {
+  private String settleMissingRefund(long orderId, Order order) {
     int attempt = order.getRefundAttempts();
-    log.warn("order {} REFUNDING with no refund id — resubmitting (attempt {})", orderId, attempt);
+    String paymentIntentId = order.getPaymentIntentId();
+    log.warn("order {} REFUNDING with no refund id — settling (attempt {})", orderId, attempt);
     StripePaymentGateway.RefundResult refund =
-        payments.createRefund(orderId, order.getPaymentIntentId(), attempt);
+        payments
+            .findRefund(paymentIntentId, attempt)
+            .orElseGet(() -> payments.createRefund(orderId, paymentIntentId, attempt));
     tx.executeWithoutResult(status -> managed(orderId).setRefundId(refund.id()));
     return refund.status();
   }

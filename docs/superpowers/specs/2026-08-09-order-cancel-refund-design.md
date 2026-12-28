@@ -99,8 +99,10 @@ Added to `orders`: `refund_id VARCHAR`, `cancelled_at TIMESTAMPTZ`,
 5. **Refund failed** (`charge.refund.updated` with `status=failed`) → `failRefund()`:
    revert to `CONFIRMED`, log the reason. The admin may retry.
 
-A gateway error at step 2 also reverts to `CONFIRMED` — no refund was created, so no
-webhook will ever arrive.
+If Stripe **refuses** the refund at step 2 (4xx), the order also reverts to `CONFIRMED` — no
+refund was created, so no webhook will ever arrive. Any other gateway error (timeout, 5xx,
+409, 429) leaves the outcome **unknown**: the refund may exist, so the order stays `REFUNDING`
+and the webhook or the recovery worker settles it.
 
 Webhook dedup reuses the existing `payment_events` table: `stripe_event_id` is `UNIQUE`, so
 a duplicate delivery violates the constraint and is swallowed (ADR-020). `PaymentWebhookService`
@@ -112,6 +114,11 @@ gains the two new event types; the controller is unchanged.
 threshold it polls Stripe for the refund's status and applies the matching transition —
 `succeeded` → `confirmRefund()`, `failed`/`canceled` → `failRefund()`, anything else left
 alone. This is the same missed-webhook fallback D3 already implements for `PAYING`.
+
+If no `refund_id` was persisted (crash, or an unknown outcome at step 2), it first looks the
+refund up at Stripe by PaymentIntent and attempt number, and only re-submits — same idempotency
+key — if there is none. The key alone isn't enough: Stripe replays a stored `500`, and may drop
+the key after 24h. A refusal at this point reverts the order to `CONFIRMED`.
 
 ### Event
 

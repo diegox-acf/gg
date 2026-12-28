@@ -10,7 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import gg.gaming.orders.common.OrderStatus;
 import gg.gaming.orders.order.OrderNotFoundException;
-import gg.gaming.orders.payment.PaymentGatewayException;
+import gg.gaming.orders.payment.RefundRejectedException;
 import gg.gaming.orders.saga.CancellationService;
 import gg.gaming.orders.saga.OrderNotCancellableException;
 import java.time.Instant;
@@ -113,9 +113,9 @@ class AdminOrderControllerTest {
   }
 
   @Test
-  void aRefundGatewayFailureReturns502() throws Exception {
+  void aRejectedRefundReturns502() throws Exception {
     when(cancellation.requestCancellation(anyLong(), anyString(), anyString()))
-        .thenThrow(new PaymentGatewayException("stripe createRefund failed: network error", null));
+        .thenThrow(new RefundRejectedException("stripe createRefund failed: bad request", null));
 
     mockMvc
         .perform(

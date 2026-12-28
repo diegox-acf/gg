@@ -19,6 +19,7 @@ import gg.gaming.orders.order.OrderRepository;
 import gg.gaming.orders.outbox.OutboxEvent;
 import gg.gaming.orders.outbox.OutboxRepository;
 import gg.gaming.orders.payment.PaymentGatewayException;
+import gg.gaming.orders.payment.RefundRejectedException;
 import gg.gaming.orders.payment.StripePaymentGateway;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -104,13 +105,13 @@ class CancellationServiceTest {
   }
 
   @Test
-  void aGatewayFailureRevertsTheOrderToConfirmed() {
+  void aRejectedRefundRevertsTheOrderToConfirmed() {
     Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
     when(payments.createRefund(anyLong(), anyString(), anyInt()))
-        .thenThrow(new PaymentGatewayException("boom", null));
+        .thenThrow(new RefundRejectedException("boom", null));
 
     assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", "admin-1"))
-        .isInstanceOf(PaymentGatewayException.class);
+        .isInstanceOf(RefundRejectedException.class);
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
     // Minor fix: a reverted order carries no trace of the abandoned attempt.
@@ -119,6 +120,27 @@ class CancellationServiceTest {
     assertThat(order.getRefundId()).isNull();
     // But the attempt counter must survive the revert — the next attempt needs a fresh key.
     assertThat(order.getRefundAttempts()).isEqualTo(1);
+  }
+
+  @Test
+  void anUnknownRefundOutcomeStaysRefundingSoTheWebhookCanStillCancelIt() {
+    Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
+    // A timeout or 5xx: Stripe may well have created the refund.
+    when(payments.createRefund(anyLong(), anyString(), anyInt()))
+        .thenThrow(new PaymentGatewayException("read timed out", null));
+
+    OrderStatus result = service.requestCancellation(order.getId(), "damaged", "admin-1");
+
+    assertThat(result).isEqualTo(OrderStatus.REFUNDING);
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.REFUNDING);
+    assertThat(order.getCancellationReason()).isEqualTo("damaged");
+    assertThat(order.getCancelledBy()).isEqualTo("admin-1");
+
+    // It had: the refund webhook must cancel the order and return the stock, not be ignored.
+    service.confirmRefund(order.getId());
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+    verify(outbox).save(any());
   }
 
   @Test
@@ -215,5 +237,51 @@ class CancellationServiceTest {
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
     assertThat(order.getRefundId()).isEqualTo("re_2");
     verify(outbox).save(any());
+  }
+
+  @Test
+  void reconcileUsesTheRefundStripeAlreadyHasInsteadOfResubmitting() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    order.setRefundAttempts(1);
+    when(payments.findRefund("pi_1", 1))
+        .thenReturn(Optional.of(new StripePaymentGateway.RefundResult("re_1", "succeeded")));
+
+    service.reconcile(order.getId());
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
+    assertThat(order.getRefundId()).isEqualTo("re_1");
+    verify(payments, never()).createRefund(anyLong(), anyString(), anyInt());
+  }
+
+  @Test
+  void reconcileRevertsWhenStripeRefusesTheResubmittedRefund() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    order.setRefundAttempts(1);
+    when(payments.createRefund(order.getId(), "pi_1", 1))
+        .thenThrow(new RefundRejectedException("no such payment_intent", null));
+
+    service.reconcile(order.getId());
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
+    verifyNoInteractions(outbox);
+  }
+
+  @Test
+  void reconcileLeavesTheOrderRefundingWhileTheOutcomeIsStillUnknown() {
+    Order lookupFails = givenOrder(OrderStatus.REFUNDING, "pi_1");
+    lookupFails.setRefundAttempts(1);
+    when(payments.findRefund("pi_1", 1)).thenThrow(new PaymentGatewayException("timeout", null));
+    Order resubmitFails = givenOrder(OrderStatus.REFUNDING, "pi_2");
+    resubmitFails.setRefundAttempts(1);
+    when(payments.createRefund(resubmitFails.getId(), "pi_2", 1))
+        .thenThrow(new PaymentGatewayException("stored 500", null));
+
+    service.reconcile(lookupFails.getId());
+    service.reconcile(resubmitFails.getId());
+
+    assertThat(lookupFails.getStatus()).isEqualTo(OrderStatus.REFUNDING);
+    assertThat(resubmitFails.getStatus()).isEqualTo(OrderStatus.REFUNDING);
+    // Never re-submit without a successful lookup first.
+    verify(payments, never()).createRefund(lookupFails.getId(), "pi_1", 1);
   }
 }
