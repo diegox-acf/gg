@@ -49,8 +49,9 @@ Branch convention: `gg-{service}/{version}` (e.g. `gg-catalog/1.0.0`).
 Versions are set manually. On merge to `main`, the release workflow
 auto-creates a git tag `gg-{service}/v{version}`.
 
-Each service has its own GitHub Actions workflow triggered by pushes to its
-branch pattern. See `.github/workflows/` for details.
+Each service has its own GitHub Actions workflow. It runs when that service's
+files change on `main`, on its branch pattern, or in a pull request into `main`.
+See `.github/workflows/` for details.
 
 ## Conventions
 - One bounded context per service, private databases, REST sync + events async

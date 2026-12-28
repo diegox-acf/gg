@@ -3,42 +3,50 @@ name: gg-storefront — CI
 on:
   push:
     branches:
+      - main
       - 'gg-storefront/**'
+    paths:
+      - 'gg-storefront/**'
+      - '.github/workflows/gg-storefront.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'gg-storefront/**'
+      - '.github/workflows/gg-storefront.yml'
+
+permissions:
+  contents: read
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gg-storefront
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      # The pnpm version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
         with:
-          version: 9
+          package_json_file: gg-storefront/package.json
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'pnpm'
           cache-dependency-path: gg-storefront/pnpm-lock.yaml
 
       - name: Install dependencies
-        working-directory: gg-storefront
         run: pnpm install --frozen-lockfile
 
       - name: Lint
-        working-directory: gg-storefront
         run: pnpm lint
 
       - name: Type check
-        working-directory: gg-storefront
-        run: pnpm tsc --noEmit
+        run: pnpm check-types
 
       - name: Build
-        working-directory: gg-storefront
         run: pnpm build
