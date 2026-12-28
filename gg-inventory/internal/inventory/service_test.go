@@ -25,9 +25,14 @@ func (s *stubRepo) ListStock(context.Context, StockListFilter) (*StockPage, erro
 	return &StockPage{}, nil
 }
 
-func (s *stubRepo) Restock(context.Context, int64, int) (*Stock, error) {
+func (s *stubRepo) Restock(context.Context, Actor, int64, int) (*Stock, error) {
 	s.called = true
 	return &Stock{}, nil
+}
+
+func (s *stubRepo) ListAudit(context.Context, AuditFilter) (*AuditPage, error) {
+	s.called = true
+	return &AuditPage{}, nil
 }
 
 func (s *stubRepo) Reserve(context.Context, ReserveRequest) ([]*Reservation, error) {
@@ -95,7 +100,7 @@ func TestRestockValidation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &stubRepo{}
-			_, err := NewService(repo).Restock(context.Background(), tc.productID, tc.quantity)
+			_, err := NewService(repo).Restock(context.Background(), Actor{ID: "admin-1"}, tc.productID, tc.quantity)
 			if tc.wantErr {
 				require.Error(t, err)
 			} else {

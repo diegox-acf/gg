@@ -47,6 +47,7 @@ func setupRepo(t *testing.T) (*Repository, *pgxpool.Pool) {
 		"000003_create_outbox.up.sql",
 		"000006_outbox_traceparent.up.sql",
 		"000007_reservation_returned.up.sql",
+		"000008_create_audit_log.up.sql",
 	} {
 		sql, err := os.ReadFile(filepath.Join("..", "..", "migrations", f))
 		require.NoError(t, err)

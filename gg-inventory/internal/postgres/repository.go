@@ -80,9 +80,9 @@ func (r *Repository) ListStock(ctx context.Context, f inventory.StockListFilter)
 }
 
 // Restock increases a product's available stock by quantity in a single transaction
-// (optimistic-lock CAS) and writes a StockRestocked outbox event. Returns the updated
-// stock. A product with no stock row yields pgx.ErrNoRows (handler → 404).
-func (r *Repository) Restock(ctx context.Context, productID int64, quantity int) (*inventory.Stock, error) {
+// (optimistic-lock CAS), writes a StockRestocked outbox event and records who did it.
+// Returns the updated stock. A product with no stock row yields pgx.ErrNoRows (handler → 404).
+func (r *Repository) Restock(ctx context.Context, actor inventory.Actor, productID int64, quantity int) (*inventory.Stock, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
@@ -107,6 +107,10 @@ func (r *Repository) Restock(ctx context.Context, productID int64, quantity int)
 	}
 
 	if err := writeStockOutbox(ctx, tx, s, eventStockRestocked, topicStockReleased, quantity); err != nil {
+		return nil, err
+	}
+	if err := recordAudit(ctx, tx, actor, inventory.AuditStockRestocked, productID,
+		map[string]any{"quantity": quantity, "available": s.Available}); err != nil {
 		return nil, err
 	}
 

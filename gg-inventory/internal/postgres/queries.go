@@ -136,3 +136,15 @@ const (
 		VALUES ($1, $2, $3)
 		ON CONFLICT (event_id) DO NOTHING`
 )
+
+const queryInsertAudit = `
+INSERT INTO audit_log (actor_id, actor_email, action, entity_type, entity_id, entity_label, details, trace_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`
+
+const queryListAudit = `
+SELECT id, occurred_at, actor_id, actor_email, action, entity_type, entity_id, entity_label, details, trace_id
+FROM audit_log
+WHERE ($1::bigint = 0 OR id < $1)
+  AND ($2::text = '' OR (entity_type = $2 AND entity_id = $3))
+ORDER BY id DESC
+LIMIT $4`

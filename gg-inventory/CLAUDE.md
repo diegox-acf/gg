@@ -58,6 +58,8 @@ release are idempotent: re-applying the target state is a no-op success.
 - `POST /v1/reservations`                          `{order_id, items[], idempotency_key}`
 - `POST /v1/reservations/{reservation_id}/commit`
 - `POST /v1/reservations/{reservation_id}/release`
+- `GET  /admin/stock`, `POST /admin/stock/{product_id}/restock`, `GET /admin/audit`:
+  require the `admin` role; writes also require `X-User-Id` and are audited (ADR-022, ADR-024)
 - `GET  /health`, `GET /ready`, `GET /metrics`
 
 An `Idempotency-Key` header, if present, overrides the body's `idempotency_key`.
