@@ -3,36 +3,48 @@ name: gg-orders — CI
 on:
   push:
     branches:
+      - main
       - 'gg-orders/**'
+    paths:
+      - 'gg-orders/**'
+      - '.github/workflows/gg-orders.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'gg-orders/**'
-      - 'gg-proto/gen/**'
+      - '.github/workflows/gg-orders.yml'
+
+permissions:
+  contents: read
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gg-orders
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
+          cache: 'gradle'
+          cache-dependency-path: |
+            gg-orders/*.gradle.kts
+            gg-orders/gradle/wrapper/gradle-wrapper.properties
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Format check
+        run: ./gradlew spotlessCheck
 
       - name: Test
-        working-directory: gg-orders
         run: ./gradlew test
 
       - name: Build
-        working-directory: gg-orders
         run: ./gradlew build -x test
 
       - name: Docker build
-        run: docker build -t gg-orders:${{ github.sha }} gg-orders
+        run: docker build -f docker/Dockerfile -t gg-orders:${{ github.sha }} .

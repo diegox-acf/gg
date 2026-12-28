@@ -3,36 +3,47 @@ name: gg-inventory — CI
 on:
   push:
     branches:
+      - main
       - 'gg-inventory/**'
+    paths:
+      - 'gg-inventory/**'
+      - '.github/workflows/gg-inventory.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'gg-inventory/**'
+      - '.github/workflows/gg-inventory.yml'
+
+permissions:
+  contents: read
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gg-inventory
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version: '1.22'
+          go-version-file: gg-inventory/go.mod
+          cache-dependency-path: gg-inventory/go.sum
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v10
         with:
+          version: v2.16
           working-directory: gg-inventory
 
       - name: Test
-        working-directory: gg-inventory
         run: go test ./...
 
       - name: Build
-        working-directory: gg-inventory
         run: go build ./...
 
       - name: Docker build
-        run: docker build -t gg-inventory:${{ github.sha }} gg-inventory
+        run: docker build -f docker/Dockerfile -t gg-inventory:${{ github.sha }} .

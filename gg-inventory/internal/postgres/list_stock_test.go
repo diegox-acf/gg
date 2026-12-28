@@ -4,8 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/diegox-acf/gg-inventory/internal/inventory"
 	"github.com/stretchr/testify/require"
+
+	"github.com/diegox-acf/gg-inventory/internal/inventory"
 )
 
 // setupRepo seeds product 1 (available 5) and product 2 (available 1).

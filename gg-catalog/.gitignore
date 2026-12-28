@@ -5,5 +5,4 @@ data/
 *.exe
 .env
 .env.local
-go.sum
 http

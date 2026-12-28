@@ -8,18 +8,20 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/joho/godotenv/autoload"
 
 	"github.com/diegox-acf/gg-catalog/internal/catalog"
-	_ "github.com/joho/godotenv/autoload"
 	"github.com/diegox-acf/gg-catalog/internal/config"
 	"github.com/diegox-acf/gg-catalog/internal/observability"
 	"github.com/diegox-acf/gg-catalog/internal/postgres"
 	"github.com/diegox-acf/gg-catalog/internal/rest"
 	localstore "github.com/diegox-acf/gg-catalog/internal/storage/local"
 	s3store "github.com/diegox-acf/gg-catalog/internal/storage/s3"
-	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/exaring/otelpgx"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -84,8 +86,9 @@ func main() {
 
 	// HTTP server (health + metrics + REST product API + image serving)
 	httpSrv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.HTTPPort),
-		Handler: rest.NewRouter(logger, svc, imageHandler, authMW),
+		Addr:              fmt.Sprintf(":%d", cfg.HTTPPort),
+		Handler:           rest.NewRouter(logger, svc, imageHandler, authMW),
+		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {

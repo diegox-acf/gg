@@ -11,15 +11,16 @@ import (
 
 	"time"
 
+	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/joho/godotenv/autoload"
+
 	"github.com/diegox-acf/gg-inventory/internal/config"
 	"github.com/diegox-acf/gg-inventory/internal/events"
 	"github.com/diegox-acf/gg-inventory/internal/inventory"
 	"github.com/diegox-acf/gg-inventory/internal/observability"
 	"github.com/diegox-acf/gg-inventory/internal/postgres"
 	"github.com/diegox-acf/gg-inventory/internal/rest"
-	"github.com/exaring/otelpgx"
-	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/joho/godotenv/autoload"
 )
 
 func main() {
@@ -117,8 +118,9 @@ func main() {
 	go sweeper.Run(ctx)
 
 	httpSrv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.HTTPPort),
-		Handler: rest.NewRouter(logger, svc),
+		Addr:              fmt.Sprintf(":%d", cfg.HTTPPort),
+		Handler:           rest.NewRouter(logger, svc),
+		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {

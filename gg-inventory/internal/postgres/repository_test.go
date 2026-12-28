@@ -8,14 +8,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/diegox-acf/gg-inventory/internal/inventory"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/diegox-acf/gg-inventory/internal/inventory"
 )
 
 // setupRepo spins a real Postgres in Docker, applies the schema migrations, and
@@ -31,9 +29,7 @@ func setupRepo(t *testing.T) (*Repository, *pgxpool.Pool) {
 		tcpostgres.WithDatabase("gg_inventory"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword("postgres"),
-		testcontainers.WithWaitStrategy(
-			wait.ForListeningPort("5432/tcp").WithStartupTimeout(60*time.Second),
-		),
+		tcpostgres.BasicWaitStrategies(), // Postgres restarts once while initializing, so an open port isn't enough
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = container.Terminate(ctx) })

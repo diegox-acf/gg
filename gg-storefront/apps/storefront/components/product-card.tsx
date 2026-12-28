@@ -28,7 +28,7 @@ export function ProductCard({ product }: ProductCardProps) {
     const el = scanRef.current;
     if (!el || isOOS) return;
     el.style.animation = "none";
-    el.offsetHeight; // force reflow to restart animation
+    void el.offsetHeight; // force reflow to restart animation
     el.style.animation = "scanSweep 0.65s ease forwards";
   }
 

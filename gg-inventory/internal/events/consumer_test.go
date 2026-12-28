@@ -7,12 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/diegox-acf/gg-inventory/internal/inventory"
-	"github.com/diegox-acf/gg-inventory/internal/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/diegox-acf/gg-inventory/internal/inventory"
+	"github.com/diegox-acf/gg-inventory/internal/postgres"
 )
 
 const ordersTopic = "orders.order-created"
