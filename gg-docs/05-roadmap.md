@@ -2,19 +2,18 @@
 
 ## Current Status
 
-**As of 2026-05-08:**
+**As of 2026-12-28:**
 
-### Phase 0 — complete
-- `gg-local/docker-compose.yml`: Postgres ×3, Redis, Kafka (KRaft), Kafka UI, OTel Collector, Prometheus, Loki, Tempo, Grafana
-- `gg-storefront/` Next.js 15 monorepo scaffolded: design system implemented, all pages built
+| Phase | Status |
+|---|---|
+| 0 — Local infrastructure | Complete |
+| 1 — Catalog + storefront | Complete |
+| 2 — Identity and cart | Complete |
+| 3 — The saga | Complete (one tracing gap, noted there) |
+| 4 — Hardening and polish | Deferred (2026-06-24) |
+| 5 — Extensions | In progress: admin console, audit logging remains |
 
-### Phase 1 — in progress
-- `gg-catalog/` Go service: fully scaffolded (REST, pgx, OTel, migrations + seed data, ADR-012 locked)
-- Storefront wired to catalog API via `catalog-client.ts` with mock-data fallback
-
-### Phase 1 remaining
-- Run `docker compose up -d` and verify full stack
-- Verify OTel traces from catalog appear in Grafana Tempo
+CI runs per service on pull requests into `main` and on pushes to `main`.
 
 ---
 
@@ -92,7 +91,7 @@ This is the "aggressive 4–6 weeks, core features first" plan. If it slips to 8
 - Catalog validates Bearer tokens when present (`OIDC_ISSUER`); browser→BFF→Catalog→Postgres
   tracing remains connected.
 
-## Phase 3 — The saga (Week 4)
+## Phase 3 — The saga (COMPLETE)
 
 **Goal:** Checkout works end to end, including the distributed saga.
 
@@ -133,7 +132,12 @@ This is the "aggressive 4–6 weeks, core features first" plan. If it slips to 8
   `OrderConfirmed`/`OrderFailed`, Inventory commit/release off terminal events). Split D1/D2/D3,
   all merged to `main` 2026-06-18; verified live (happy/declined/idempotent-resend; missed-webhook
   recovery; sweeper expiry).
-- ⬜ **E — BFF checkout wiring.** Storefront checkout → confirmation → `/account/orders`.
+- ✅ **E — BFF checkout wiring.** Storefront checkout → Stripe Elements (**ADR-021**) →
+  confirmation → `/account/orders`. Merged to `main` 2026-06-23; verified live again
+  2026-12-28 in the full compose stack.
+
+**Known gap (exit criterion 5):** a Stripe webhook starts its own trace, so a checkout shows
+up as two: browser → payment, then webhook → confirmation. The order id links them.
 
 Reservation is **synchronous REST**, terminal commit/release is **Kafka** — see **ADR-018**.
 

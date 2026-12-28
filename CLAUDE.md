@@ -24,11 +24,12 @@ For DB schema work, also read `gg-docs/09-data-model.md`.
 - Team: solo
 
 ## Current phase
-Phase 1 — Catalog + storefront in progress. See `gg-docs/05-roadmap.md` for status.
+Phase 5 — extensions. The admin console is in progress; audit logging is what's left.
+Phases 0–3 are done and Phase 4 (hardening) is deferred. See `gg-docs/05-roadmap.md`.
 
 ## Stack locked
-Go (Catalog, Inventory), Java/Spring (Orders), Next.js 15 + TS + Tailwind +
-shadcn (storefront), docker-compose, OTel + Grafana stack,
+Go (Catalog, Inventory), Java/Spring (Orders), Next.js 16 + TS + Tailwind +
+shadcn (storefront, admin), docker-compose, OTel + Grafana stack,
 Postgres, Redis, Kafka, Stripe test mode.
 
 ## Monorepo structure
@@ -62,12 +63,9 @@ See `.github/workflows/` for details.
 - npm packages inside Turborepo: `@gg/{domain}` (e.g. `@gg/ui`, `@gg/types`)
 - Docker images: `gg-{domain}` (matches directory name)
 
-## Phase 0 next steps
-1. docker-compose.yml with full infra stack (Postgres ×3, Redis, Kafka, observability)
-2. Catalog hello-world in Go with OTel wired end-to-end
 
 ## Design system
-For any UI/frontend work, read `gg-gaming-design-system/` to apply the correct brand, colors, typography, and component style before writing any code.
+For any UI/frontend work, read `gg-design-system/` to apply the correct brand, colors, typography, and component style before writing any code.
 
 ## How to work with me (Claude Code)
 - Don't skip reading gg-docs/ — it's the single source of truth
