@@ -10,6 +10,7 @@ const (
 	ReservationCommitted ReservationStatus = "COMMITTED"
 	ReservationReleased  ReservationStatus = "RELEASED"
 	ReservationExpired   ReservationStatus = "EXPIRED"
+	ReservationReturned  ReservationStatus = "RETURNED"
 )
 
 // Stock is the authoritative available/reserved count for one product.

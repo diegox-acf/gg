@@ -41,6 +41,16 @@ type Repository interface {
 	// used to commit/release a whole order on its terminal Kafka event.
 	ReservationIDsByOrder(ctx context.Context, orderID int64) ([]string, error)
 
+	// Return transitions a COMMITTED reservation to RETURNED (available += qty, reserved
+	// unchanged — Commit already decremented it) and writes a StockReturned outbox event.
+	// Drives cancellation compensation. Idempotent: returning an already RETURNED
+	// reservation is a no-op success.
+	Return(ctx context.Context, reservationID string) (*Reservation, error)
+
+	// CommittedReservationIDsByOrder returns the reservation ids still COMMITTED for an
+	// order — the set to return when its OrderCancelled event arrives.
+	CommittedReservationIDsByOrder(ctx context.Context, orderID int64) ([]string, error)
+
 	// Expire transitions a RESERVED reservation to EXPIRED (same stock effect as Release)
 	// and writes a StockExpired outbox event. The reservation sweeper uses this for rows
 	// past their TTL. Idempotent: a reservation already terminal is left unchanged.
