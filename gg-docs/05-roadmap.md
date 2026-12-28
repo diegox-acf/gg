@@ -136,8 +136,8 @@ This is the "aggressive 4–6 weeks, core features first" plan. If it slips to 8
   confirmation → `/account/orders`. Merged to `main` 2026-06-23; verified live again
   2026-12-28 in the full compose stack.
 
-**Known gap (exit criterion 5):** a Stripe webhook starts its own trace, so a checkout shows
-up as two: browser → payment, then webhook → confirmation. The order id links them.
+**Exit criterion 5 (one trace per checkout):** met since ADR-025. A Stripe webhook has its own
+trace, but what it does to the order continues the checkout's, and the two link to each other.
 
 Reservation is **synchronous REST**, terminal commit/release is **Kafka** — see **ADR-018**.
 

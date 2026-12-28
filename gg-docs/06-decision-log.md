@@ -984,3 +984,44 @@ transaction as the change.** The admin app reads all three and merges them.
 - **Recording in the BFF:** Rejected. It would record what was asked for, not what was committed,
   and would miss refund outcomes, which reach Orders through webhooks.
 - **Database triggers:** Rejected. They see rows, not the admin or the reason.
+
+## ADR-025: Work finished by a Stripe webhook continues the trace that started it
+
+**Status:** Accepted. Supersedes one consequence of ADR-020: that the end of a checkout is a
+separate trace. The rest of ADR-020 stands.
+**Date:** 2026-12-28
+
+**Context:**
+The checkout and refund sagas pause until Stripe calls a webhook, and that request has its own
+trace. ADR-020 accepted the split. In use, it hides the half that matters most: the checkout's
+trace stops at the payment, and the confirmation and Inventory's commit are in another trace,
+found only by searching for the order id. Phase 3 asks for one connected flow.
+
+**Decision:**
+**The order stores the W3C `traceparent` of the request that started its current saga, and the
+step that ends the saga runs in a span with that stored parent.**
+
+- `POST /orders` stores it when the order is created. An admin cancel replaces it, so a refund
+  belongs to the cancellation's trace, not the original checkout's.
+- `Tracing.resume` starts the span. It covers confirming or failing a payment, completing or
+  failing a refund, and the recovery worker resuming a crashed checkout.
+- The outbox row and the audit entry are written inside that span, so Kafka, Inventory and the
+  audit log's `trace_id` follow it with no further changes.
+- The webhook request keeps its own trace. The two spans link to each other.
+
+**Consequences:**
+- One trace runs from the storefront through Orders, Kafka and Inventory to the committed stock.
+- A trace lasts as long as the customer takes to pay, or Stripe to refund, so its total duration
+  says nothing about speed. Read the individual spans.
+- Tempo keeps traces for 48 hours. A refund that settles later shows only its last part.
+- Signature checks, duplicate detection and the final commit stay in the webhook's trace.
+- Recovery scans that change nothing add no spans to the order's trace.
+- Orders created before this have no stored trace and finish in the webhook's, as before.
+
+**Alternatives considered:**
+- **Links only, keeping two traces:** Rejected. This is the usual advice for asynchronous work,
+  but the flow would still have to be read in two places.
+- **Sending the traceparent to Stripe as metadata:** Rejected. It puts internal data in a third
+  party, and the recovery worker, which receives no webhook, would need the stored copy anyway.
+- **Running the whole webhook request in the stored trace:** Rejected. The order isn't known until
+  the signature is verified and the body parsed, and repeated deliveries would clutter the trace.

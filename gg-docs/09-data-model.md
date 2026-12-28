@@ -108,7 +108,8 @@ CREATE TABLE orders (
     order_number         VARCHAR(20)  NOT NULL UNIQUE,  -- GMR-YYYY-NNNNN
     user_id              VARCHAR(36)  NOT NULL,          -- Keycloak sub, no FK
     status               VARCHAR(20)  NOT NULL
-                         CHECK (status IN ('PENDING','RESERVING','PAYING','CONFIRMED','FAILED')),
+                         CHECK (status IN ('PENDING','RESERVING','PAYING','CONFIRMED','FAILED',
+                                           'REFUNDING','CANCELLED')),
     subtotal_cents       BIGINT       NOT NULL CHECK (subtotal_cents >= 0),
     tax_cents            BIGINT       NOT NULL CHECK (tax_cents >= 0),
     shipping_cents       BIGINT       NOT NULL CHECK (shipping_cents >= 0),
@@ -116,6 +117,14 @@ CREATE TABLE orders (
     currency             CHAR(3)      NOT NULL DEFAULT 'USD',
     payment_provider     VARCHAR(20)  NOT NULL DEFAULT 'stripe',
     payment_intent_id    VARCHAR(100),                   -- set when status reaches PAYING
+    -- Cancellation (ADR-023)
+    refund_id            VARCHAR(100),
+    refund_attempts      INT          NOT NULL DEFAULT 0,
+    cancelled_at         TIMESTAMPTZ,
+    cancellation_reason  VARCHAR(500),
+    cancelled_by         VARCHAR(255),
+    -- Request that started the current saga; later steps continue its trace (ADR-025)
+    traceparent          VARCHAR(55),
     idempotency_key      VARCHAR(255) NOT NULL UNIQUE,
     -- Shipping address (snapshot at order creation; never changes after)
     shipping_name        VARCHAR(255) NOT NULL,
@@ -132,7 +141,9 @@ CREATE TABLE orders (
 CREATE INDEX idx_orders_user_id ON orders (user_id);
 -- Sweeper and saga recovery scan non-terminal orders
 CREATE INDEX idx_orders_status_created ON orders (created_at)
-    WHERE status NOT IN ('CONFIRMED', 'FAILED');
+    WHERE status NOT IN ('CONFIRMED', 'FAILED', 'CANCELLED');
+-- Refund webhooks identify the order by PaymentIntent
+CREATE INDEX idx_orders_payment_intent ON orders (payment_intent_id);
 ```
 
 **Notes:**
