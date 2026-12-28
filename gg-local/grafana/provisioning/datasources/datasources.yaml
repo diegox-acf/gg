@@ -35,3 +35,47 @@ datasources:
         datasourceUid: prometheus
       nodeGraph:
         enabled: true
+
+  # Business data for the dashboards, read straight from each service's database with a read-only
+  # role created by the grafana-db-init container (ADR-026).
+  - name: Orders DB
+    type: grafana-postgresql-datasource
+    uid: orders-db
+    url: postgres-orders:5432
+    user: grafana_reader
+    access: proxy
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
+    jsonData:
+      database: gg_orders
+      sslmode: disable
+      postgresVersion: 1700
+      maxOpenConns: 5
+
+  - name: Inventory DB
+    type: grafana-postgresql-datasource
+    uid: inventory-db
+    url: postgres-inventory:5432
+    user: grafana_reader
+    access: proxy
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
+    jsonData:
+      database: gg_inventory
+      sslmode: disable
+      postgresVersion: 1700
+      maxOpenConns: 5
+
+  - name: Catalog DB
+    type: grafana-postgresql-datasource
+    uid: catalog-db
+    url: postgres-catalog:5432
+    user: grafana_reader
+    access: proxy
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
+    jsonData:
+      database: gg_catalog
+      sslmode: disable
+      postgresVersion: 1700
+      maxOpenConns: 5

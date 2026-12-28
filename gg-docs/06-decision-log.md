@@ -1025,3 +1025,46 @@ step that ends the saga runs in a span with that stored parent.**
   party, and the recovery worker, which receives no webhook, would need the stored copy anyway.
 - **Running the whole webhook request in the stored trace:** Rejected. The order isn't known until
   the signature is verified and the body parsed, and repeated deliveries would clutter the trace.
+
+## ADR-026: Grafana dashboards read the service databases, with a read-only role
+
+**Status:** Accepted
+**Date:** 2026-12-28
+
+**Context:**
+The store and admin dashboards need business figures (orders, revenue, refunds, stock, admin
+changes) as well as service health. The services export only runtime and HTTP metrics, no domain
+metrics, and the two Next.js apps export no metrics at all. "One private database per service"
+exists so that one service can't depend on another's tables.
+
+**Decision:**
+**Business figures come from SQL against each service's own database. Request rate, errors and
+duration come from traces.**
+
+- Grafana connects as `grafana_reader`, which can only read. The one-shot `grafana-db-init`
+  container creates it on every start, so existing volumes get it too.
+- Each query reads one database. Panels that need two, such as stock with product names, join the
+  results inside Grafana.
+- Tempo's metrics generator turns server spans into request metrics in Prometheus, the same way
+  for all five services.
+- The dashboards are JSON files in the repo, and Grafana can't save over them.
+
+**Consequences:**
+- Figures are exact, cover orders placed before the dashboards existed, and survive restarts.
+- The dashboards depend on table and column names. A migration that renames one has to update the
+  dashboard JSON too, and nothing in CI checks that.
+- Grafana is for operators only. Services still never read each other's databases.
+- `grafana_reader` can read every table, shipping addresses and admins' emails included. That is fine on
+  a developer's machine and would need narrower grants anywhere else.
+- The generator only counts spans received since it was added, so request charts start then.
+- Go spans have no route name, so Catalog and Inventory appear per service, not per endpoint.
+- Alerts (Phase 4) should use metrics. Alerting on business events would need the services to
+  export domain metrics, which this doesn't rule out.
+
+**Alternatives considered:**
+- **Domain metrics from each service:** Rejected for now. It means changing three services, has no
+  history, and Prometheus counters miss or round rare events, which is what a small store has.
+- **A reporting database fed by Kafka:** Rejected. It is the right answer at scale, but a new
+  service and database for two dashboards is not worth it here.
+- **The admin REST endpoints as a data source:** Rejected. Grafana would need an admin identity,
+  and the endpoints are paged for screens, not aggregated by time.

@@ -12,6 +12,29 @@ ingester:
   max_block_bytes: 1_000_000
   max_block_duration: 5m
 
+# Request rate, errors and duration for every service, worked out from its traces and written to
+# Prometheus. This is the only source for the two Next.js apps, which export no metrics.
+metrics_generator:
+  storage:
+    path: /tmp/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus:9090/api/v1/write
+
+overrides:
+  defaults:
+    metrics_generator:
+      processors: [service-graphs, span-metrics]
+      processor:
+        span_metrics:
+          # Server spans only. Client and database spans carry URLs and SQL in their names, which
+          # would create a new time series for each one.
+          filter_policies:
+            - include:
+                match_type: strict
+                attributes:
+                  - key: kind
+                    value: SPAN_KIND_SERVER
+
 compactor:
   compaction:
     block_retention: 48h

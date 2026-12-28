@@ -269,6 +269,7 @@ services:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_USERS_ALLOW_SIGN_UP: "false"
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:-grafana_reader}
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning
       - grafana_data:/var/lib/grafana
@@ -276,6 +277,38 @@ services:
       - prometheus
       - loki
       - tempo
+
+  # One-shot: gives Grafana a read-only role in the three service databases (ADR-026). Runs on
+  # every start and changes nothing if the role is already there. pg_read_all_data covers tables
+  # that later migrations add.
+  grafana-db-init:
+    image: postgres:17-alpine
+    depends_on:
+      postgres-catalog:
+        condition: service_healthy
+      postgres-inventory:
+        condition: service_healthy
+      postgres-orders:
+        condition: service_healthy
+    environment:
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      READER_PASSWORD: ${GRAFANA_DB_PASSWORD:-grafana_reader}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        for db in catalog inventory orders; do
+          psql -q -v ON_ERROR_STOP=1 -v pw="$$READER_PASSWORD" -h "postgres-$$db" -d "gg_$$db" <<'SQL'
+        SELECT 'CREATE ROLE grafana_reader LOGIN'
+         WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana_reader') \gexec
+        ALTER ROLE grafana_reader PASSWORD :'pw';
+        ALTER ROLE grafana_reader SET default_transaction_read_only = on;
+        GRANT pg_read_all_data TO grafana_reader;
+        SQL
+          echo "grafana_reader ready in gg_$$db"
+        done
+    restart: "no"
 
   # ───────────────────────────────────────────────────────────────
   # Application services (add as they are containerized)
@@ -294,6 +327,7 @@ services:
       IMAGE_BASE_URL: http://localhost:8080
       # Optional JWT validation (ADR-017). In-container issuer differs from host:
       OIDC_ISSUER: http://keycloak:8080/realms/gg
+      OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4318
     volumes:
       - ./volumes/images:/data/images
     depends_on:

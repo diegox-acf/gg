@@ -1,0 +1,13 @@
+apiVersion: 1
+
+# The JSON files next to this one are the source of truth. The UI can't save over them: edit a
+# dashboard in Grafana, export its JSON (Classic model) and replace the file. Changes are picked
+# up within 30 seconds.
+providers:
+  - name: gg
+    folder: GG Gaming
+    type: file
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/provisioning/dashboards
