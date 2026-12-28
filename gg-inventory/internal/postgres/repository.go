@@ -7,10 +7,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/diegox-acf/gg-inventory/internal/inventory"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/diegox-acf/gg-inventory/internal/inventory"
 )
 
 // maxCASAttempts bounds optimistic-lock retries on a single stock row before we

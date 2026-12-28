@@ -7,11 +7,12 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/diegox-acf/gg-inventory/internal/inventory"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/diegox-acf/gg-inventory/internal/inventory"
 )
 
 // NewRouter wires all HTTP routes. Inventory is an internal service (called by
@@ -203,7 +204,7 @@ func parseIntDefault(s string, def int) int {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v) // the status is already sent, so there is no way to report a failure
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

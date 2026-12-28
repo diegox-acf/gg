@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/diegox-acf/gg-catalog/internal/catalog"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/diegox-acf/gg-catalog/internal/catalog"
 )
 
 type Repository struct {

@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/diegox-acf/gg-catalog/internal/catalog"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/diegox-acf/gg-catalog/internal/catalog"
 )
 
 // NewRouter wires all HTTP routes.
@@ -176,7 +177,7 @@ func uploadImageHandler(svc *catalog.Service) http.HandlerFunc {
 		}
 
 		r.Body = http.MaxBytesReader(w, r.Body, maxSize)
-		if err := r.ParseMultipartForm(maxSize); err != nil {
+		if err := r.ParseMultipartForm(maxSize); err != nil { //nolint:gosec // G120: the body is capped by MaxBytesReader above
 			writeError(w, http.StatusBadRequest, "request too large or invalid multipart form")
 			return
 		}
@@ -307,7 +308,7 @@ func writeProductWriteError(w http.ResponseWriter, err error, fallback string) {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v) // the status is already sent, so there is no way to report a failure
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

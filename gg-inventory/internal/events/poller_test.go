@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/diegox-acf/gg-inventory/internal/inventory"
-	"github.com/diegox-acf/gg-inventory/internal/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -18,6 +16,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/diegox-acf/gg-inventory/internal/inventory"
+	"github.com/diegox-acf/gg-inventory/internal/postgres"
 )
 
 // TestRelayPublishesOutboxToKafka exercises the real path: a Reserve writes a

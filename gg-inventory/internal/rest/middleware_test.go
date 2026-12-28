@@ -27,7 +27,7 @@ func TestRequireAdmin(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/admin/stock", nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/admin/stock", nil)
 			if tc.roles != "" {
 				req.Header.Set("X-User-Roles", tc.roles)
 			}

@@ -9,12 +9,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/diegox-acf/gg-inventory/internal/postgres"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/diegox-acf/gg-inventory/internal/postgres"
 )
 
 // Publisher produces outbox events to Kafka, synchronously (waits for the broker ack so

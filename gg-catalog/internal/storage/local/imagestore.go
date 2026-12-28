@@ -21,7 +21,7 @@ type Store struct {
 var _ catalog.ImageStore = (*Store)(nil)
 
 func New(dir, baseURL string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("local image store: create dir %q: %w", dir, err)
 	}
 	return &Store{dir: dir, baseURL: baseURL}, nil
@@ -29,7 +29,7 @@ func New(dir, baseURL string) (*Store, error) {
 
 func (s *Store) Put(_ context.Context, key string, r io.Reader, _ int64, _ string) error {
 	dst := filepath.Join(s.dir, filepath.FromSlash(key))
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return fmt.Errorf("local store put: mkdir: %w", err)
 	}
 	f, err := os.Create(dst)

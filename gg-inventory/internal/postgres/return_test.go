@@ -6,9 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/diegox-acf/gg-inventory/internal/inventory"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+
+	"github.com/diegox-acf/gg-inventory/internal/inventory"
 )
 
 func reserveOne(t *testing.T, repo *Repository, orderID, productID int64, qty int) *inventory.Reservation {
