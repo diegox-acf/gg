@@ -168,8 +168,9 @@ Pick from this list based on remaining time and what you want to learn next:
   Milestone 1 (read-only ops console) built: `apps/admin` (port 3002) gated to the
   `admin` role, shared `@gg/auth` package, backend admin read endpoints + `X-User-Roles`
   RBAC (Orders `/admin/orders`+`/stats`, Inventory `/admin/stock`). Dashboard, orders
-  list/detail, inventory, and products pages wired to live data. Code/tests/build green;
-  live end-to-end demo (Keycloak admin user re-import + full stack) pending.
+  list/detail, inventory, and products pages wired to live data.
+  Milestone 2 (write operations): restock, product create/edit/delete, and order
+  cancellation with Stripe refunds (ADR-023). Audit logging remains.
 - **Notifications service** (Node.js): real email via SES
 - **Search service** (Go): OpenSearch integration
 - **Separate Payments service** (Java): extract from Orders, practice service decomposition

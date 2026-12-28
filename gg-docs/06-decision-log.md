@@ -873,3 +873,67 @@ shared, and how admin-only access is enforced across services.
 - **A dedicated `gg-admin` Keycloak client:** Deferred. Reusing the `gg-storefront` client
   (password grant) is enough for a single seeded admin user; a separate client/o-auth flow
   is warranted only when admin auth diverges from the storefront's.
+
+## ADR-023: Order cancellation as saga compensation, with webhook-authoritative refunds
+
+**Status:** Accepted
+**Date:** 2026-12-28
+
+**Context:**
+The admin console (ADR-022) needs to cancel a paid order. By then the checkout saga has
+finished: the customer was charged and Inventory committed the reservation. Undoing it
+spans two services and Stripe, so it has the same partial-failure problem as checkout, with
+one extra hazard: a wrong step either refunds twice, or returns money without returning
+stock (or the reverse).
+
+**Decision:**
+**Cancellation is a second, compensating saga owned by Orders:**
+`CONFIRMED → REFUNDING → CANCELLED`, triggered by `POST /admin/orders/{id}/cancel`.
+
+- **The refund webhook is authoritative**, extending ADR-020 to refunds. The endpoint only
+  submits the refund and returns with the order in `REFUNDING`. The `refund.*` events (and
+  the older `charge.refund.updated`) make the terminal transition, using the refund's own
+  status. `charge.refunded` fires when a refund is *created*, which can still be pending, and
+  since API version 2022-11-15 it no longer includes the refund, so it only counts when it does.
+- **`CONFIRMED` is no longer terminal.** One predicate used to answer two questions, so it is
+  split: `checkoutSettled` (checkout must not touch this order again) and `isTerminal`
+  (nothing further will happen to it). A late `payment_intent.succeeded` therefore cannot
+  drag a refunding order back to `CONFIRMED`.
+- **A failed refund call is either refused or unknown.** Only a definitive refusal from Stripe
+  reverts the order to `CONFIRMED`. After a timeout, 5xx, 409 or 429 the refund may exist, so
+  the order stays `REFUNDING` until its outcome is known.
+- **Each attempt has its own idempotency key** (`order-<id>-refund-<n>`), and the refund
+  carries the attempt in its metadata. A deliberate retry gets a new key; recovery reuses the
+  current one. A webhook from an earlier attempt is ignored.
+- **Recovery extends the D3 worker.** For a stuck `REFUNDING` order it polls the refund's
+  status. If no refund id was stored, it first looks the refund up at Stripe by PaymentIntent
+  and attempt, and re-submits only if there is none.
+- **Stock returns on `OrderCancelled`**, written to the outbox in the same transaction as
+  `CANCELLED` (ADR-006). Inventory moves the order's `COMMITTED` reservations to a new
+  `RETURNED` status (`available += qty`, `reserved` unchanged) and emits `StockReturned`.
+  Reservation transitions lock the row, so overlapping deliveries credit stock once.
+- **Full refunds only.** Partial refunds and per-line returns are deferred.
+
+**Consequences:**
+- Money and stock converge without a distributed transaction: stock never returns before the
+  refund has succeeded.
+- `REFUNDING` is visible to admins and customers, normally for seconds, but for as long as
+  Stripe takes if a refund is pending.
+- An asynchronously failed refund puts the order back to `CONFIRMED`. The reason is only in
+  the logs; the console does not show it yet.
+- A refund issued directly in the Stripe dashboard does not cancel the order, and a later
+  cancel is refused by Stripe because the charge is already refunded. Refund from the console.
+- `RETURNED` is distinct from `RELEASED`, so reservation history separates "never captured"
+  from "captured, then given back".
+- No new topics: `OrderCancelled` uses `orders.order-created` and `StockReturned` uses
+  `inventory.stock-released`, like the other events of their aggregates.
+
+**Alternatives considered:**
+- **Synchronous refund (cancel as soon as the API call returns):** Rejected. It contradicts
+  ADR-020, and a created refund can still be pending or fail later.
+- **Revert to `CONFIRMED` on any gateway error:** Rejected. If a timed-out request did create
+  the refund, its webhook is ignored: money returned, order `CONFIRMED`, stock never returned.
+- **Rely on the idempotency key alone to recover:** Rejected. Stripe replays a stored 500 for
+  the same key and may drop the key after 24h.
+- **Reuse the admin restock endpoint to return stock:** Rejected. It conflates an operator
+  adding stock with saga compensation, and has no per-reservation idempotency.
