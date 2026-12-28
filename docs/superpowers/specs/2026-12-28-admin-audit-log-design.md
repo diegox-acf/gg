@@ -1,7 +1,7 @@
 # Admin audit log — design
 
 **Date:** 2026-12-28
-**Status:** Approved, not yet implemented
+**Status:** Approved. Backend implemented (ADR-024); admin UI not yet
 **Phase:** 5 — admin console, Milestone 2 (the last item)
 **Related:** ADR-006 (outbox), ADR-013 (compose only), ADR-022 (admin RBAC), ADR-023 (cancellation)
 
@@ -56,7 +56,7 @@ CREATE TABLE audit_log (
     action       VARCHAR(100) NOT NULL,
     entity_type  VARCHAR(50)  NOT NULL,              -- product | stock | order
     entity_id    BIGINT       NOT NULL,
-    entity_label VARCHAR(255) NOT NULL,              -- readable after the entity is deleted
+    entity_label TEXT         NOT NULL,              -- readable after the entity is deleted
     details      JSONB        NOT NULL DEFAULT '{}',
     trace_id     VARCHAR(32)                         -- opens the request in Grafana
 );
@@ -81,13 +81,15 @@ Admin writes without an `X-User-Id` are rejected with 400. A record with no acto
   `RequireAdmin` group, so anyone who can reach the service can delete product images. They move
   inside it. Nothing in either app calls them.
 - `UpdateProduct` reads the row with `FOR UPDATE` first, to compare old and new values.
-- `CancellationService.beginRefund` takes the row lock that `confirmRefund` already uses, so two
-  overlapping cancels leave one record.
+- Every write in `CancellationService` takes the row lock that `confirmRefund` already uses, so
+  two overlapping cancels leave one record. This also fixes a lost update found on the way: saving
+  the refund id could overwrite a cancellation its webhook had just committed.
 
 ## Reading it
 
 Each service gets `GET /admin/audit?before=<id>&limit=50&entity_type=&entity_id=`, admin only,
-newest first.
+newest first. `entity_type` and `entity_id` go together. The response is
+`{"entries": [...], "next_before": <id or null>}`.
 
 The admin app asks all three for a page, merges by time, and keeps one cursor per service for
 the next page. If a service is down, the page shows the others and says which one is missing.

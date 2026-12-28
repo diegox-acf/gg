@@ -11,7 +11,7 @@
 | 2 — Identity and cart | Complete |
 | 3 — The saga | Complete (one tracing gap, noted there) |
 | 4 — Hardening and polish | Deferred (2026-06-24) |
-| 5 — Extensions | In progress: admin console, audit logging remains |
+| 5 — Extensions | In progress: admin console, audit log screens remain |
 
 CI runs per service on pull requests into `main` and on pushes to `main`.
 
@@ -174,7 +174,8 @@ Pick from this list based on remaining time and what you want to learn next:
   RBAC (Orders `/admin/orders`+`/stats`, Inventory `/admin/stock`). Dashboard, orders
   list/detail, inventory, and products pages wired to live data.
   Milestone 2 (write operations): restock, product create/edit/delete, and order
-  cancellation with Stripe refunds (ADR-023). Audit logging remains.
+  cancellation with Stripe refunds (ADR-023). Audit logging (ADR-024): all three services
+  record admin changes; the console screens that show them remain.
 - **Notifications service** (Node.js): real email via SES
 - **Search service** (Go): OpenSearch integration
 - **Separate Payments service** (Java): extract from Orders, practice service decomposition
