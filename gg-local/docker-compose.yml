@@ -330,6 +330,7 @@ services:
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       CATALOG_BASE_URL: http://catalog:8080
+      INVENTORY_BASE_URL: http://inventory:8082
       # Stripe test-mode keys (checkout payment + webhook signature verification)
       STRIPE_API_KEY: ${STRIPE_API_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
