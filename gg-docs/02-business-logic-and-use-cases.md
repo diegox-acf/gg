@@ -232,9 +232,11 @@ stateDiagram-v2
     RESERVED --> COMMITTED : OrderConfirmed consumed
     RESERVED --> RELEASED : OrderFailed consumed
     RESERVED --> EXPIRED : TTL sweeper (15 min)
+    COMMITTED --> RETURNED : OrderCancelled consumed
     COMMITTED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
+    RETURNED --> [*]
 ```
 
 ## Open domain questions

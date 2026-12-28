@@ -231,7 +231,7 @@ CREATE TABLE reservations (
     product_id       BIGINT       NOT NULL,      -- no FK; Catalog owns this
     quantity         INT          NOT NULL CHECK (quantity > 0),
     status           VARCHAR(20)  NOT NULL
-                     CHECK (status IN ('RESERVED','COMMITTED','RELEASED','EXPIRED')),
+                     CHECK (status IN ('RESERVED','COMMITTED','RELEASED','EXPIRED','RETURNED')),
     idempotency_key  VARCHAR(255) NOT NULL UNIQUE,
     expires_at       TIMESTAMPTZ  NOT NULL,      -- NOW() + 15 minutes at creation
     created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
@@ -247,6 +247,7 @@ CREATE INDEX idx_reservations_expiry  ON reservations (expires_at)
 **Notes:**
 - One row per `(order_id, product_id)` enforced at the application level (idempotency_key covers this).
 - When a reservation expires the sweeper sets `status = 'EXPIRED'` and runs the stock release UPDATE in the same transaction.
+- `RETURNED` is the compensation for a cancelled order: a `COMMITTED` reservation gives its stock back (`available += quantity`; `reserved` is untouched because the commit already decremented it).
 
 ### `outbox`
 
@@ -259,7 +260,7 @@ CREATE TABLE outbox (
     aggregate_type VARCHAR(50)  NOT NULL,        -- 'Reservation'
     aggregate_id   BIGINT       NOT NULL,        -- reservations.id
     event_type     VARCHAR(100) NOT NULL,
-    -- e.g. 'StockReserved', 'StockReleased', 'StockCommitted', 'StockExpired'
+    -- e.g. 'StockReserved', 'StockReleased', 'StockCommitted', 'StockExpired', 'StockReturned'
     topic          VARCHAR(100) NOT NULL,
     -- e.g. 'inventory.stock-reserved', 'inventory.stock-released'
     payload        JSONB        NOT NULL,
@@ -287,10 +288,10 @@ CREATE INDEX idx_outbox_pending ON outbox (created_at) WHERE published_at IS NUL
 
 | Topic | Event type | Published by | Consumed by |
 |---|---|---|---|
-| `orders.order-created` | `OrderPlaced` | Orders outbox poller | Inventory (start reservation) |
-| `orders.order-cancelled` | `OrderFailed`, `OrderCancelled` | Orders outbox poller | Inventory (release reservation) |
+| `orders.order-created` | `OrderPlaced`, `OrderConfirmed`, `OrderFailed`, `OrderCancelled` | Orders outbox poller | Inventory (commit / release / return stock; ignores `OrderPlaced`, since reserve is REST — ADR-018) |
+| `orders.order-cancelled` | — (provisioned, unused) | — | — |
 | `inventory.stock-reserved` | `StockReserved` | Inventory outbox poller | Orders (advance saga to PAYING) |
-| `inventory.stock-released` | `StockReleased`, `StockExpired` | Inventory outbox poller | Orders (mark saga FAILED if mid-flight) |
+| `inventory.stock-released` | `StockReleased`, `StockExpired`, `StockReturned` | Inventory outbox poller | Orders (mark saga FAILED if mid-flight) |
 | `catalog.product-updated` | `ProductUpdated` | Catalog outbox poller | Inventory (sync stock_status hint on products) |
 
 All event payloads carry: `event_id`, `event_type`, `version`, `occurred_at`, `trace_id`, `aggregate_id`, `payload`.

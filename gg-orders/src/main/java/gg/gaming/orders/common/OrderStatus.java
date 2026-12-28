@@ -9,5 +9,7 @@ public enum OrderStatus {
   RESERVING,
   PAYING,
   CONFIRMED,
-  FAILED
+  FAILED,
+  REFUNDING,
+  CANCELLED
 }

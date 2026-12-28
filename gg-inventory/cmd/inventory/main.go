@@ -94,7 +94,7 @@ func main() {
 	go poller.Run(ctx)
 
 	// Terminal-event consumer (Milestone D): commit/release reservations off
-	// OrderConfirmed/OrderFailed.
+	// OrderConfirmed/OrderFailed, and return them on OrderCancelled.
 	consumer, err := events.NewConsumer(
 		cfg.KafkaBrokers, cfg.KafkaConsumerGroup, cfg.OrdersTopic,
 		svc, postgres.NewConsumedEventStore(pool), logger,

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Badge, buttonVariants } from "@gg/ui";
+import { Badge, buttonVariants, type BadgeProps } from "@gg/ui";
 import { auth } from "@/auth";
 import { Nav } from "@/components/nav/nav";
 import { listOrdersForUser, type Order, type OrderStatus } from "@/lib/orders/client";
@@ -9,12 +9,14 @@ import { formatPrice } from "@/lib/mock-data";
 
 export const metadata: Metadata = { title: "Your orders — GG Gaming" };
 
-const BADGE: Record<OrderStatus, "pending" | "confirmed" | "failed"> = {
-  PENDING: "pending",
-  RESERVING: "pending",
-  PAYING: "pending",
-  CONFIRMED: "confirmed",
-  FAILED: "failed",
+const BADGE: Record<OrderStatus, BadgeProps> = {
+  PENDING: { variant: "pending" },
+  RESERVING: { variant: "pending" },
+  PAYING: { variant: "pending" },
+  CONFIRMED: { variant: "confirmed" },
+  FAILED: { variant: "failed" },
+  REFUNDING: { variant: "pending", label: "REFUNDING" },
+  CANCELLED: { variant: "neutral", label: "CANCELLED" },
 };
 
 // Container: protected server component that fetches the user's orders from gg-orders.
@@ -90,7 +92,7 @@ function OrderList({ orders }: { orders: Order[] }) {
             <span className="font-display text-[15px] font-extrabold text-fg-1">
               {formatPrice(o.total_cents)}
             </span>
-            <Badge variant={BADGE[o.status]} />
+            <Badge {...BADGE[o.status]} />
           </div>
         </li>
       ))}

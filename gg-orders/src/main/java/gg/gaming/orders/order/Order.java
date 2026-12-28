@@ -64,6 +64,28 @@ public class Order {
   @Column(name = "payment_intent_id")
   private String paymentIntentId;
 
+  @Column(name = "refund_id")
+  private String refundId;
+
+  /**
+   * Count of refund attempts submitted to Stripe for this order (ADR-023). Incremented once per
+   * deliberately-started attempt (the CONFIRMED → REFUNDING transition in {@code
+   * CancellationService.requestCancellation}), never on a recovery re-submit of the same attempt.
+   * Suffixes the Stripe idempotency key so a retry after a failed refund is a genuinely new attempt
+   * instead of a replay of the original failure from Stripe's 24h idempotency cache.
+   */
+  @Column(name = "refund_attempts", nullable = false)
+  private int refundAttempts;
+
+  @Column(name = "cancelled_at")
+  private Instant cancelledAt;
+
+  @Column(name = "cancellation_reason")
+  private String cancellationReason;
+
+  @Column(name = "cancelled_by")
+  private String cancelledBy;
+
   @Column(name = "idempotency_key", nullable = false, updatable = false)
   private String idempotencyKey;
 
@@ -172,6 +194,47 @@ public class Order {
 
   public String getPaymentIntentId() {
     return paymentIntentId;
+  }
+
+  /** Stripe Refund id, set when an admin cancels a CONFIRMED order (ADR-023). */
+  public void setRefundId(String refundId) {
+    this.refundId = refundId;
+  }
+
+  public String getRefundId() {
+    return refundId;
+  }
+
+  public int getRefundAttempts() {
+    return refundAttempts;
+  }
+
+  public void setRefundAttempts(int refundAttempts) {
+    this.refundAttempts = refundAttempts;
+  }
+
+  public void setCancelledAt(Instant cancelledAt) {
+    this.cancelledAt = cancelledAt;
+  }
+
+  public Instant getCancelledAt() {
+    return cancelledAt;
+  }
+
+  public void setCancellationReason(String cancellationReason) {
+    this.cancellationReason = cancellationReason;
+  }
+
+  public String getCancellationReason() {
+    return cancellationReason;
+  }
+
+  public void setCancelledBy(String cancelledBy) {
+    this.cancelledBy = cancelledBy;
+  }
+
+  public String getCancelledBy() {
+    return cancelledBy;
   }
 
   public long getSubtotalCents() {

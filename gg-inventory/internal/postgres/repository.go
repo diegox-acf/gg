@@ -24,6 +24,7 @@ const (
 	eventStockCommitted = "StockCommitted"
 	eventStockReleased  = "StockReleased"
 	eventStockExpired   = "StockExpired"
+	eventStockReturned  = "StockReturned"
 	eventStockRestocked = "StockRestocked"
 
 	topicStockReserved = "inventory.stock-reserved"
@@ -165,7 +166,17 @@ func (r *Repository) Reserve(ctx context.Context, req inventory.ReserveRequest) 
 // ReservationIDsByOrder returns the reservation ids (UUID text) still RESERVED for an order —
 // the set to commit or release when the order's terminal event arrives.
 func (r *Repository) ReservationIDsByOrder(ctx context.Context, orderID int64) ([]string, error) {
-	rows, err := r.pool.Query(ctx, queryReservationIDsByOrder, orderID)
+	return r.reservationIDsByOrder(ctx, queryReservationIDsByOrder, orderID)
+}
+
+// CommittedReservationIDsByOrder returns the reservation ids (UUID text) still COMMITTED for an
+// order — the set to return when the order is cancelled.
+func (r *Repository) CommittedReservationIDsByOrder(ctx context.Context, orderID int64) ([]string, error) {
+	return r.reservationIDsByOrder(ctx, queryCommittedReservationIDsByOrder, orderID)
+}
+
+func (r *Repository) reservationIDsByOrder(ctx context.Context, query string, orderID int64) ([]string, error) {
+	rows, err := r.pool.Query(ctx, query, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("query reservations for order %d: %w", orderID, err)
 	}
@@ -184,14 +195,24 @@ func (r *Repository) ReservationIDsByOrder(ctx context.Context, orderID int64) (
 
 func (r *Repository) Commit(ctx context.Context, reservationID string) (*inventory.Reservation, error) {
 	// Commit: reserved -= qty, available unchanged (already decremented at reserve).
-	return r.transition(ctx, reservationID, inventory.ReservationCommitted, false,
+	return r.transition(ctx, reservationID,
+		inventory.ReservationReserved, inventory.ReservationCommitted, 0, -1,
 		eventStockCommitted, topicStockReserved)
 }
 
 func (r *Repository) Release(ctx context.Context, reservationID string) (*inventory.Reservation, error) {
 	// Release: available += qty, reserved -= qty (stock returns to the pool).
-	return r.transition(ctx, reservationID, inventory.ReservationReleased, true,
+	return r.transition(ctx, reservationID,
+		inventory.ReservationReserved, inventory.ReservationReleased, 1, -1,
 		eventStockReleased, topicStockReleased)
+}
+
+// Return is cancellation's compensation for a committed reservation: the goods come back into
+// the pool (available += qty). reserved is untouched — Commit already decremented it.
+func (r *Repository) Return(ctx context.Context, reservationID string) (*inventory.Reservation, error) {
+	return r.transition(ctx, reservationID,
+		inventory.ReservationCommitted, inventory.ReservationReturned, 1, 0,
+		eventStockReturned, topicStockReleased)
 }
 
 // Expire is the sweeper's terminal transition for an abandoned reservation past its TTL:
@@ -199,7 +220,8 @@ func (r *Repository) Release(ctx context.Context, reservationID string) (*invent
 // as a distinct StockExpired event on the stock-released topic. Idempotent; a reservation the
 // order's saga already committed/released is left as-is (ErrInvalidTransition, benign to the sweeper).
 func (r *Repository) Expire(ctx context.Context, reservationID string) (*inventory.Reservation, error) {
-	return r.transition(ctx, reservationID, inventory.ReservationExpired, true,
+	return r.transition(ctx, reservationID,
+		inventory.ReservationReserved, inventory.ReservationExpired, 1, -1,
 		eventStockExpired, topicStockReleased)
 }
 
@@ -223,14 +245,15 @@ func (r *Repository) ExpiredReservationIDs(ctx context.Context, limit int) ([]st
 	return ids, rows.Err()
 }
 
-// transition moves a RESERVED reservation to target, adjusting stock and emitting
-// an outbox event in one transaction. Idempotent: a reservation already in the
-// target state is returned unchanged.
+// transition moves a reservation from one status to another, adjusting stock and emitting
+// an outbox event in one transaction. dAvail and dReserved are multiplied by the
+// reservation's quantity. Idempotent: a reservation already in the target state is
+// returned unchanged; any status other than from is ErrInvalidTransition.
 func (r *Repository) transition(
 	ctx context.Context,
 	reservationID string,
-	target inventory.ReservationStatus,
-	returnToAvailable bool,
+	from, target inventory.ReservationStatus,
+	dAvail, dReserved int,
 	eventType, topic string,
 ) (*inventory.Reservation, error) {
 	tx, err := r.pool.Begin(ctx)
@@ -239,7 +262,7 @@ func (r *Repository) transition(
 	}
 	defer tx.Rollback(ctx)
 
-	res, err := scanReservation(tx.QueryRow(ctx, querySelectReservationByUUID, reservationID))
+	res, err := scanReservation(tx.QueryRow(ctx, querySelectReservationForUpdate, reservationID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, inventory.ErrReservationNotFound
 	}
@@ -250,15 +273,11 @@ func (r *Repository) transition(
 	if res.Status == target {
 		return res, nil // idempotent no-op
 	}
-	if res.Status != inventory.ReservationReserved {
+	if res.Status != from {
 		return nil, fmt.Errorf("%w: %s -> %s", inventory.ErrInvalidTransition, res.Status, target)
 	}
 
-	dAvail := 0
-	if returnToAvailable {
-		dAvail = res.Quantity
-	}
-	if err := r.applyStockDelta(ctx, tx, res.ProductID, dAvail, -res.Quantity); err != nil {
+	if err := r.applyStockDelta(ctx, tx, res.ProductID, dAvail*res.Quantity, dReserved*res.Quantity); err != nil {
 		return nil, err
 	}
 

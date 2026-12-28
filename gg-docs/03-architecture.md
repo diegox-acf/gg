@@ -106,7 +106,7 @@ graph TB
 - `POST /reservations/{id}/release` — release reservation
 
 **Internal components:**
-- Event consumer for `OrderConfirmed` (commit) and `OrderFailed` (release)
+- Event consumer for `OrderConfirmed` (commit), `OrderFailed` (release) and `OrderCancelled` (return committed stock)
 - Reservation sweeper: expires reservations past TTL, releases stock
 
 **Concurrency:** Reservations use optimistic locking (version column) on the stock row to avoid oversell under concurrent load.

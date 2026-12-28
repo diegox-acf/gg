@@ -17,6 +17,7 @@ import (
 const (
 	eventOrderConfirmed = "OrderConfirmed"
 	eventOrderFailed    = "OrderFailed"
+	eventOrderCancelled = "OrderCancelled"
 
 	maxRetries   = 3
 	retryBackoff = 500 * time.Millisecond
@@ -30,6 +31,7 @@ var errNonRetryable = errors.New("non-retryable")
 type Handler interface {
 	CommitOrder(ctx context.Context, orderID int64) error
 	ReleaseOrder(ctx context.Context, orderID int64) error
+	ReturnOrder(ctx context.Context, orderID int64) error
 }
 
 // DedupStore records/queries processed event ids for consumer-side idempotency.
@@ -45,9 +47,9 @@ type incoming struct {
 	AggregateID int64  `json:"aggregate_id"` // the order id
 }
 
-// Consumer reads terminal order events from orders.order-created and commits/releases the order's
-// reservations. Effectively-once (ADR-019): manual offset commit (commit only after processing),
-// dedup by event_id, and idempotent commit/release as the safety net. A record that still fails
+// Consumer reads terminal order events from orders.order-created and commits, releases or returns
+// the order's reservations. Effectively-once (ADR-019): manual offset commit (commit only after
+// processing), dedup by event_id, and idempotent operations as the safety net. A record that still fails
 // after retries — or is unparseable — is routed to <topic>.dlq.
 type Consumer struct {
 	client     *kgo.Client
@@ -148,7 +150,9 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 	if err := json.Unmarshal(rec.Value, &env); err != nil {
 		return fmt.Errorf("%w: bad envelope: %v", errNonRetryable, err)
 	}
-	if env.EventType != eventOrderConfirmed && env.EventType != eventOrderFailed {
+	switch env.EventType {
+	case eventOrderConfirmed, eventOrderFailed, eventOrderCancelled:
+	default:
 		return nil // OrderPlaced and other types are not actioned here
 	}
 	if env.EventID == "" || env.AggregateID <= 0 {
@@ -169,6 +173,8 @@ func (c *Consumer) process(ctx context.Context, rec *kgo.Record) error {
 		err = c.handler.CommitOrder(ctx, env.AggregateID)
 	case eventOrderFailed:
 		err = c.handler.ReleaseOrder(ctx, env.AggregateID)
+	case eventOrderCancelled:
+		err = c.handler.ReturnOrder(ctx, env.AggregateID)
 	}
 	if err != nil {
 		return fmt.Errorf("apply %s for order %d: %w", env.EventType, env.AggregateID, err)

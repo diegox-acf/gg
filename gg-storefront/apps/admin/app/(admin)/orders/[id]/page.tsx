@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getOrder, OrderNotFoundError } from "@/lib/orders/admin-client";
 import { formatCents, formatDateTime } from "@/lib/format";
+import { CancelOrderButton } from "@/components/admin/cancel-order-button";
 import { OrderStatusBadge } from "@/components/admin/order-status-badge";
 
 export default async function OrderDetailPage({
@@ -40,6 +41,20 @@ export default async function OrderDetailPage({
       <p className="mt-1 font-body text-[12px] text-fg-3">
         Placed {formatDateTime(order.created_at)} · {order.user_id}
       </p>
+
+      {order.status === "CONFIRMED" && (
+        <div className="mt-4">
+          <CancelOrderButton
+            orderId={order.id}
+            refundAmount={formatCents(order.total_cents, order.currency)}
+          />
+        </div>
+      )}
+      {order.status === "REFUNDING" && (
+        <p className="mt-4 font-body text-[13px] text-warning">
+          Refund in progress. Waiting for Stripe to confirm it.
+        </p>
+      )}
 
       <div className="mt-6 overflow-hidden border border-border bg-surface clip-cyber">
         <table className="w-full text-left">

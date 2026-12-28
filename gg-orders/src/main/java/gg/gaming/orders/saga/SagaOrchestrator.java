@@ -1,9 +1,11 @@
 package gg.gaming.orders.saga;
 
+import static gg.gaming.orders.common.OrderStatus.CANCELLED;
 import static gg.gaming.orders.common.OrderStatus.CONFIRMED;
 import static gg.gaming.orders.common.OrderStatus.FAILED;
 import static gg.gaming.orders.common.OrderStatus.PAYING;
 import static gg.gaming.orders.common.OrderStatus.PENDING;
+import static gg.gaming.orders.common.OrderStatus.REFUNDING;
 import static gg.gaming.orders.common.OrderStatus.RESERVING;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -64,7 +66,9 @@ public class SagaOrchestrator {
     ALLOWED.put(PENDING, EnumSet.of(RESERVING, FAILED));
     ALLOWED.put(RESERVING, EnumSet.of(PAYING, FAILED));
     ALLOWED.put(PAYING, EnumSet.of(CONFIRMED, FAILED));
-    ALLOWED.put(CONFIRMED, EnumSet.noneOf(OrderStatus.class));
+    ALLOWED.put(CONFIRMED, EnumSet.of(REFUNDING));
+    ALLOWED.put(REFUNDING, EnumSet.of(CANCELLED, CONFIRMED));
+    ALLOWED.put(CANCELLED, EnumSet.noneOf(OrderStatus.class));
     ALLOWED.put(FAILED, EnumSet.noneOf(OrderStatus.class));
   }
 
@@ -102,7 +106,7 @@ public class SagaOrchestrator {
             .findWithItemsById(orderId)
             .orElseThrow(() -> new IllegalStateException("order not found: " + orderId));
 
-    if (isTerminal(order.getStatus())) {
+    if (checkoutSettled(order.getStatus())) {
       return new CheckoutResult(orderId, order.getStatus(), null); // idempotent re-entry
     }
 
@@ -182,7 +186,7 @@ public class SagaOrchestrator {
             .findWithItemsById(orderId)
             .orElseThrow(() -> new IllegalStateException("order not found: " + orderId));
 
-    if (isTerminal(order.getStatus())) {
+    if (checkoutSettled(order.getStatus())) {
       return;
     }
     if (order.getStatus() == PAYING && order.getPaymentIntentId() != null) {
@@ -237,7 +241,7 @@ public class SagaOrchestrator {
     tx.executeWithoutResult(
         status -> {
           Order order = managed(orderId);
-          if (isTerminal(order.getStatus())) {
+          if (checkoutSettled(order.getStatus())) {
             if (order.getStatus() != CONFIRMED) {
               log.warn("order {} already {} — ignoring late confirm", orderId, order.getStatus());
             }
@@ -255,7 +259,7 @@ public class SagaOrchestrator {
     tx.executeWithoutResult(
         status -> {
           Order order = managed(orderId);
-          if (isTerminal(order.getStatus())) {
+          if (checkoutSettled(order.getStatus())) {
             return;
           }
           order.setStatus(FAILED);
@@ -275,6 +279,10 @@ public class SagaOrchestrator {
             Tracing.currentTraceParent()));
   }
 
+  // CancellationService.cancelledPayload is a near-verbatim copy of this method for the
+  // OrderCancelled event. Not shared on purpose — each has its own contract with the Inventory
+  // consumer — but keep them pointing at each other so a shape change to one prompts a look at
+  // the other.
   private String terminalPayload(Order order, String eventType, String reason) {
     Map<String, Object> payload = new LinkedHashMap<>();
     payload.put("order_id", order.getId());
@@ -316,7 +324,17 @@ public class SagaOrchestrator {
     }
   }
 
-  private static boolean isTerminal(OrderStatus status) {
-    return status == CONFIRMED || status == FAILED;
+  /** Nothing further will happen to this order. */
+  static boolean isTerminal(OrderStatus status) {
+    return status == FAILED || status == CANCELLED;
+  }
+
+  /**
+   * The checkout saga is over: {@link #begin}, {@link #confirmPayment} and {@link #failPayment}
+   * treat these as no-ops. Wider than {@link #isTerminal} because a REFUNDING or CANCELLED order
+   * has completed checkout — a late payment_intent.succeeded must not drag it back to CONFIRMED.
+   */
+  static boolean checkoutSettled(OrderStatus status) {
+    return status == CONFIRMED || status == FAILED || status == REFUNDING || status == CANCELLED;
   }
 }

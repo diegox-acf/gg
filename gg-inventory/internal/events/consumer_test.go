@@ -17,10 +17,10 @@ import (
 
 const ordersTopic = "orders.order-created"
 
-// TestConsumerCommitsReleasesDedupsAndDlqs drives the terminal-event consumer end to end against a
-// real Kafka: OrderConfirmed commits a reservation, a redelivery is deduped, and a poison record is
-// routed to the DLQ.
-func TestConsumerCommitsReleasesDedupsAndDlqs(t *testing.T) {
+// TestConsumerCommitsReturnsDedupsAndDlqs drives the terminal-event consumer end to end against a
+// real Kafka: OrderConfirmed commits a reservation, a redelivery is deduped, OrderCancelled returns
+// the committed stock exactly once, and a poison record is routed to the DLQ.
+func TestConsumerCommitsReturnsDedupsAndDlqs(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test requires Docker; skipped in -short mode")
 	}
@@ -66,6 +66,23 @@ func TestConsumerCommitsReleasesDedupsAndDlqs(t *testing.T) {
 	produce(t, ctx, producer, ordersTopic, "555", orderEvent(confirmEventID, "OrderConfirmed", 555))
 	time.Sleep(2 * time.Second)
 	require.Equal(t, int64(1), consumedCount(t, ctx, pool))
+
+	// OrderCancelled → the committed stock goes back to the pool (seeded with 5 available).
+	produce(t, ctx, producer, ordersTopic, "555",
+		orderEvent("22222222-2222-2222-2222-222222222222", "OrderCancelled", 555))
+	require.Eventually(t, func() bool {
+		return reservationStatus(t, ctx, pool, 555) == "RETURNED"
+	}, 30*time.Second, 200*time.Millisecond, "reservation should be returned")
+
+	// Even a second cancellation event with a fresh id (so dedup can't help) credits nothing more.
+	produce(t, ctx, producer, ordersTopic, "555",
+		orderEvent("33333333-3333-3333-3333-333333333333", "OrderCancelled", 555))
+	require.Eventually(t, func() bool { return consumedCount(t, ctx, pool) == 3 },
+		30*time.Second, 200*time.Millisecond, "second cancellation should be processed")
+	stock, err := svc.GetStock(ctx, 1)
+	require.NoError(t, err)
+	require.Equal(t, 5, stock.Available)
+	require.Equal(t, 0, stock.Reserved)
 
 	// Poison record → routed to the DLQ.
 	produce(t, ctx, producer, ordersTopic, "555", []byte("not-json"))

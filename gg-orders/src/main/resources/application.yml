@@ -68,7 +68,7 @@ inventory:
 # client_secret; the browser confirms the card with Stripe Elements (ADR-021). The terminal
 # CONFIRMED/FAILED transition is driven by the webhook (ADR-020), never the create call.
 # api-key:        sk_test_... (Stripe secret key)
-# webhook-secret: whsec_...  (printed by `stripe listen --forward-to localhost:8083/webhooks/stripe`)
+# webhook-secret: whsec_...  (printed by `stripe listen --all-snapshot --forward-to localhost:8083/webhooks/stripe`)
 stripe:
   api-key: ${STRIPE_API_KEY:}
   webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
@@ -83,8 +83,8 @@ orders:
     batch-size: 100
     send-timeout-ms: 10000
   # Saga recovery worker (Milestone D3): resume orders left mid-saga by a crash; reconcile
-  # PAYING orders against Stripe for a missed webhook. Scan interval well under the 15-min
-  # reservation TTL so stuck PAYING orders heal before Inventory's sweeper expires the reservation.
+  # PAYING and REFUNDING orders against Stripe for a missed webhook. Scan interval well under the
+  # 15-min reservation TTL so stuck PAYING orders heal before Inventory's sweeper expires the reservation.
   recovery:
     enabled: true
     scan-interval-ms: 60000

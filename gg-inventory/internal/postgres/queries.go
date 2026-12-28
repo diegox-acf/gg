@@ -53,10 +53,13 @@ const (
 		FROM reservations
 		WHERE idempotency_key = $1`
 
-	querySelectReservationByUUID = `
+	// Locks the row so overlapping transitions of one reservation serialize: the second
+	// caller waits, then sees the new status instead of moving the stock again.
+	querySelectReservationForUpdate = `
 		SELECT ` + reservationCols + `
 		FROM reservations
-		WHERE reservation_id = $1`
+		WHERE reservation_id = $1
+		FOR UPDATE`
 
 	queryInsertReservation = `
 		INSERT INTO reservations
@@ -108,6 +111,13 @@ const (
 		SELECT reservation_id::text
 		FROM reservations
 		WHERE order_id = $1 AND status = 'RESERVED'`
+
+	// COMMITTED reservations of an order — the set to return when its OrderCancelled
+	// event arrives. Already-returned rows are excluded, so a redelivery is a no-op.
+	queryCommittedReservationIDsByOrder = `
+		SELECT reservation_id::text
+		FROM reservations
+		WHERE order_id = $1 AND status = 'COMMITTED'`
 
 	// Sweeper work set (D3): RESERVED reservations past their TTL. Backed by the partial
 	// index idx_reservations_expiry; ordered oldest-first so the longest-abandoned go first.

@@ -6,26 +6,33 @@ import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Event;
 import com.stripe.net.Webhook;
 import gg.gaming.orders.config.PaymentProperties;
+import gg.gaming.orders.order.Order;
+import gg.gaming.orders.order.OrderRepository;
+import gg.gaming.orders.saga.CancellationService;
 import gg.gaming.orders.saga.SagaOrchestrator;
+import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
 /**
- * Handles verified Stripe webhooks, driving the saga's terminal transition (ADR-020). Idempotent by
- * two independent guards: the {@code payment_events.stripe_event_id} UNIQUE constraint records each
- * event at most once, and the saga transitions are themselves no-ops once terminal — so a
- * redelivery never double-confirms.
+ * Handles verified Stripe webhooks, driving the checkout saga's terminal transition (ADR-020) and
+ * the compensating refund saga's (ADR-023). Idempotent by two independent guards: the {@code
+ * payment_events.stripe_event_id} UNIQUE constraint records each event at most once, and the
+ * downstream transitions ({@link SagaOrchestrator}, {@link CancellationService}) are themselves
+ * no-ops once terminal — so a redelivery never double-confirms.
  *
- * <p>Order of operations is <em>process-then-record</em>: the saga (idempotent) runs first, then
- * the audit row is written. If a crash happens between them, Stripe redelivers and the saga safely
- * re-runs; the constraint still prevents a duplicate audit row.
+ * <p>Order of operations is <em>process-then-record</em>: the idempotent downstream call runs
+ * first, then the audit row is written. If a crash happens between them, Stripe redelivers and the
+ * call safely re-runs; the constraint still prevents a duplicate audit row.
  *
- * <p>The PaymentIntent fields we need ({@code id}, {@code metadata.order_id}, decline {@code code})
- * are read from the <strong>raw event JSON</strong>, not the typed {@code
- * getDataObjectDeserializer} — those fields are stable across Stripe API versions, so this stays
- * correct regardless of the account's webhook API version (which can lag the SDK's pinned version).
+ * <p>The fields we need ({@code id}, {@code metadata.order_id}, decline {@code code}, {@code
+ * payment_intent}, refund {@code status}) are read from the <strong>raw event JSON</strong>, not
+ * the typed {@code getDataObjectDeserializer} — those fields are stable across Stripe API versions,
+ * so this stays correct regardless of the account's webhook API version (which can lag the SDK's
+ * pinned version).
  */
 @Service
 public class PaymentWebhookService {
@@ -34,20 +41,31 @@ public class PaymentWebhookService {
 
   private static final String EVENT_SUCCEEDED = "payment_intent.succeeded";
   private static final String EVENT_FAILED = "payment_intent.payment_failed";
+  private static final String EVENT_REFUNDED = "charge.refunded";
+
+  /** Events whose object is the Refund itself, so they state the refund's real status. */
+  private static final Set<String> REFUND_EVENTS =
+      Set.of("refund.created", "refund.updated", "refund.failed", "charge.refund.updated");
 
   private final PaymentProperties props;
   private final PaymentEventRepository events;
   private final SagaOrchestrator saga;
+  private final CancellationService cancellation;
+  private final OrderRepository orders;
   private final ObjectMapper objectMapper;
 
   public PaymentWebhookService(
       PaymentProperties props,
       PaymentEventRepository events,
       SagaOrchestrator saga,
+      CancellationService cancellation,
+      OrderRepository orders,
       ObjectMapper objectMapper) {
     this.props = props;
     this.events = events;
     this.saga = saga;
+    this.cancellation = cancellation;
+    this.orders = orders;
     this.objectMapper = objectMapper;
   }
 
@@ -65,7 +83,8 @@ public class PaymentWebhookService {
     }
 
     String type = event.getType();
-    if (!EVENT_SUCCEEDED.equals(type) && !EVENT_FAILED.equals(type)) {
+    boolean isRefundEvent = EVENT_REFUNDED.equals(type) || REFUND_EVENTS.contains(type);
+    if (!EVENT_SUCCEEDED.equals(type) && !EVENT_FAILED.equals(type) && !isRefundEvent) {
       log.debug("ignoring webhook {} of type {}", event.getId(), type);
       return;
     }
@@ -75,7 +94,12 @@ public class PaymentWebhookService {
       return;
     }
 
-    JsonNode intent = paymentIntentNode(payload, event.getId());
+    if (isRefundEvent) {
+      handleRefund(payload, event, type);
+      return;
+    }
+
+    JsonNode intent = dataObject(payload, event.getId());
     long orderId = orderIdOf(intent, event.getId());
 
     if (EVENT_SUCCEEDED.equals(type)) {
@@ -84,6 +108,60 @@ public class PaymentWebhookService {
       saga.failPayment(orderId, declineReason(intent));
     }
 
+    record(orderId, event, payload);
+  }
+
+  /**
+   * Refund events carry a Charge or Refund in {@code data.object}, not a PaymentIntent. Both expose
+   * {@code payment_intent}, so the order is resolved by that.
+   */
+  private void handleRefund(String payload, Event event, String type) {
+    JsonNode object = dataObject(payload, event.getId());
+    String paymentIntentId = object.path("payment_intent").asText(null);
+    if (paymentIntentId == null || paymentIntentId.isBlank()) {
+      log.warn("refund webhook {} has no payment_intent — ignoring", event.getId());
+      return;
+    }
+
+    Optional<Order> order = orders.findByPaymentIntentId(paymentIntentId);
+    if (order.isEmpty()) {
+      // Not one of ours (or a test-mode leftover). Acknowledge so Stripe stops retrying.
+      log.warn(
+          "refund webhook {} references unknown PaymentIntent {}", event.getId(), paymentIntentId);
+      return;
+    }
+    long orderId = order.get().getId();
+
+    // charge.refunded fires when a refund is *created*, which can itself be "pending" — it does
+    // NOT mean the refund succeeded, and the Charge's own status is about the charge. Older API
+    // versions nest the refund that triggered the event as refunds.data[0]; since 2022-11-15 it is
+    // absent, so the event tells us nothing and the refund.* events decide.
+    JsonNode refund =
+        EVENT_REFUNDED.equals(type) ? object.path("refunds").path("data").path(0) : object;
+
+    // One failure can arrive as several events. A late one from an earlier attempt must not undo
+    // the attempt now in progress. Refunds made outside the console carry no attempt.
+    String attempt = refund.path("metadata").path(StripePaymentGateway.REFUND_ATTEMPT).asText("");
+    int currentAttempt = order.get().getRefundAttempts();
+    if (!attempt.isEmpty() && !attempt.equals(Integer.toString(currentAttempt))) {
+      log.info(
+          "refund webhook {} is for attempt {} of order {}, now on {} — ignoring",
+          event.getId(),
+          attempt,
+          orderId,
+          currentAttempt);
+      return;
+    }
+
+    String status = refund.path("status").asText("");
+    switch (status) {
+      case "succeeded" -> cancellation.confirmRefund(orderId);
+      case "failed", "canceled" -> cancellation.failRefund(orderId, "refund_" + status);
+      default -> {
+        log.info("refund webhook {} status={} — no transition", event.getId(), status);
+        return; // don't record: a later terminal update carries a different event id anyway
+      }
+    }
     record(orderId, event, payload);
   }
 
@@ -96,8 +174,8 @@ public class PaymentWebhookService {
     }
   }
 
-  /** The {@code data.object} (the PaymentIntent) of the raw event JSON. */
-  private JsonNode paymentIntentNode(String payload, String eventId) {
+  /** The {@code data.object} (a PaymentIntent, Charge, or Refund) of the raw event JSON. */
+  private JsonNode dataObject(String payload, String eventId) {
     try {
       JsonNode object = objectMapper.readTree(payload).path("data").path("object");
       if (object.isMissingNode() || !object.hasNonNull("id")) {

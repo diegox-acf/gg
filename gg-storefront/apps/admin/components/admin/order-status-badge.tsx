@@ -9,6 +9,8 @@ const VARIANT: Record<OrderStatus, BadgeVariant> = {
   PAYING: "pending",
   CONFIRMED: "confirmed",
   FAILED: "failed",
+  REFUNDING: "pending",
+  CANCELLED: "neutral",
 };
 
 export function OrderStatusBadge({ status }: { status: OrderStatus }) {

@@ -86,13 +86,19 @@ func (s *Service) Release(ctx context.Context, reservationID string) (*Reservati
 // CommitOrder commits every still-RESERVED reservation of an order (driven by OrderConfirmed).
 // Idempotent: a redelivery finds nothing RESERVED and is a no-op.
 func (s *Service) CommitOrder(ctx context.Context, orderID int64) error {
-	return s.applyToOrder(ctx, orderID, s.repo.Commit)
+	return s.applyToOrder(ctx, orderID, s.repo.ReservationIDsByOrder, s.repo.Commit)
 }
 
 // ReleaseOrder releases every still-RESERVED reservation of an order (driven by OrderFailed).
 // Idempotent in the same way as CommitOrder.
 func (s *Service) ReleaseOrder(ctx context.Context, orderID int64) error {
-	return s.applyToOrder(ctx, orderID, s.repo.Release)
+	return s.applyToOrder(ctx, orderID, s.repo.ReservationIDsByOrder, s.repo.Release)
+}
+
+// ReturnOrder returns every still-COMMITTED reservation of an order to the pool (driven by
+// OrderCancelled). Idempotent: a redelivery finds nothing COMMITTED and is a no-op.
+func (s *Service) ReturnOrder(ctx context.Context, orderID int64) error {
+	return s.applyToOrder(ctx, orderID, s.repo.CommittedReservationIDsByOrder, s.repo.Return)
 }
 
 // SweepExpiredReservations expires up to batchSize reservations still RESERVED past their TTL
@@ -119,15 +125,17 @@ func (s *Service) SweepExpiredReservations(ctx context.Context, batchSize int) (
 	return expired, nil
 }
 
+// applyToOrder runs op on each of the order's reservations that idsByOrder selects.
 func (s *Service) applyToOrder(
 	ctx context.Context,
 	orderID int64,
+	idsByOrder func(context.Context, int64) ([]string, error),
 	op func(context.Context, string) (*Reservation, error),
 ) error {
 	if orderID <= 0 {
 		return fmt.Errorf("%w: order_id must be positive", ErrInvalidRequest)
 	}
-	ids, err := s.repo.ReservationIDsByOrder(ctx, orderID)
+	ids, err := idsByOrder(ctx, orderID)
 	if err != nil {
 		return err
 	}
