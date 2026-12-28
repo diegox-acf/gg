@@ -13,6 +13,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.stripe.exception.InvalidRequestException;
+import gg.gaming.orders.audit.Actor;
+import gg.gaming.orders.audit.AuditEntry;
+import gg.gaming.orders.audit.AuditLog;
+import gg.gaming.orders.audit.AuditLogRepository;
 import gg.gaming.orders.common.OrderStatus;
 import gg.gaming.orders.order.Order;
 import gg.gaming.orders.order.OrderRepository;
@@ -21,6 +26,8 @@ import gg.gaming.orders.outbox.OutboxRepository;
 import gg.gaming.orders.payment.PaymentGatewayException;
 import gg.gaming.orders.payment.RefundRejectedException;
 import gg.gaming.orders.payment.StripePaymentGateway;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,22 +46,27 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
  */
 class CancellationServiceTest {
 
+  private static final Actor ADMIN = new Actor("admin-1", "admin@example.com");
   private static final AtomicLong NEXT_ID = new AtomicLong(1);
 
   private OrderRepository orders;
   private OutboxRepository outbox;
   private StripePaymentGateway payments;
   private CancellationService service;
+  private AuditLogRepository auditLog;
 
   @BeforeEach
   void setUp() {
     orders = Mockito.mock(OrderRepository.class);
     outbox = Mockito.mock(OutboxRepository.class);
     payments = Mockito.mock(StripePaymentGateway.class);
+    auditLog = Mockito.mock(AuditLogRepository.class);
     PlatformTransactionManager txManager = Mockito.mock(PlatformTransactionManager.class);
     when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
 
-    service = new CancellationService(orders, outbox, payments, new ObjectMapper(), txManager);
+    service =
+        new CancellationService(
+            orders, outbox, payments, new AuditLog(auditLog), new ObjectMapper(), txManager);
   }
 
   private Order givenOrder(OrderStatus status, String paymentIntentId) {
@@ -65,7 +77,7 @@ class CancellationServiceTest {
     order.setStatus(status);
     order.setPaymentIntentId(paymentIntentId);
     when(orders.findById(id)).thenReturn(Optional.of(order));
-    // CancellationService.confirmRefund locks the row via findByIdForUpdate (finding 2).
+    // Every CancellationService write locks the row via findByIdForUpdate.
     when(orders.findByIdForUpdate(id)).thenReturn(Optional.of(order));
     return order;
   }
@@ -76,7 +88,7 @@ class CancellationServiceTest {
     when(payments.createRefund(order.getId(), "pi_1", 1))
         .thenReturn(new StripePaymentGateway.RefundResult("re_1", "pending"));
 
-    OrderStatus result = service.requestCancellation(order.getId(), "damaged", "admin-1");
+    OrderStatus result = service.requestCancellation(order.getId(), "damaged", ADMIN);
 
     assertThat(result).isEqualTo(OrderStatus.REFUNDING);
     assertThat(order.getCancellationReason()).isEqualTo("damaged");
@@ -90,7 +102,7 @@ class CancellationServiceTest {
   void cancellingANonConfirmedOrderIsRejected() {
     Order order = givenOrder(OrderStatus.PAYING, "pi_1");
 
-    assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", "admin-1"))
+    assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", ADMIN))
         .isInstanceOf(OrderNotCancellableException.class);
     verifyNoInteractions(payments);
   }
@@ -99,7 +111,7 @@ class CancellationServiceTest {
   void cancellingAnAlreadyRefundingOrderIsANoOp() {
     Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
 
-    assertThat(service.requestCancellation(order.getId(), "why", "admin-1"))
+    assertThat(service.requestCancellation(order.getId(), "why", ADMIN))
         .isEqualTo(OrderStatus.REFUNDING);
     verifyNoInteractions(payments);
   }
@@ -110,7 +122,7 @@ class CancellationServiceTest {
     when(payments.createRefund(anyLong(), anyString(), anyInt()))
         .thenThrow(new RefundRejectedException("boom", null));
 
-    assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", "admin-1"))
+    assertThatThrownBy(() -> service.requestCancellation(order.getId(), "why", ADMIN))
         .isInstanceOf(RefundRejectedException.class);
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
@@ -129,7 +141,7 @@ class CancellationServiceTest {
     when(payments.createRefund(anyLong(), anyString(), anyInt()))
         .thenThrow(new PaymentGatewayException("read timed out", null));
 
-    OrderStatus result = service.requestCancellation(order.getId(), "damaged", "admin-1");
+    OrderStatus result = service.requestCancellation(order.getId(), "damaged", ADMIN);
 
     assertThat(result).isEqualTo(OrderStatus.REFUNDING);
     assertThat(order.getStatus()).isEqualTo(OrderStatus.REFUNDING);
@@ -137,7 +149,7 @@ class CancellationServiceTest {
     assertThat(order.getCancelledBy()).isEqualTo("admin-1");
 
     // It had: the refund webhook must cancel the order and return the stock, not be ignored.
-    service.confirmRefund(order.getId());
+    service.confirmRefund(order.getId(), "re_1");
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
     verify(outbox).save(any());
@@ -148,7 +160,7 @@ class CancellationServiceTest {
     Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
     order.setCancellationReason("damaged");
 
-    service.confirmRefund(order.getId());
+    service.confirmRefund(order.getId(), "re_1");
 
     assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
     assertThat(order.getCancelledAt()).isNotNull();
@@ -162,8 +174,8 @@ class CancellationServiceTest {
   void confirmingARefundTwiceEmitsOneEvent() {
     Order order = givenOrder(OrderStatus.REFUNDING, "pi_1");
 
-    service.confirmRefund(order.getId());
-    service.confirmRefund(order.getId());
+    service.confirmRefund(order.getId(), "re_1");
+    service.confirmRefund(order.getId(), "re_1");
 
     verify(outbox, times(1)).save(any());
   }
@@ -205,6 +217,71 @@ class CancellationServiceTest {
     service.reconcile(pending.getId());
 
     assertThat(pending.getStatus()).isEqualTo(OrderStatus.REFUNDING);
+  }
+
+  // ── Audit log (ADR-024) ──
+
+  @Test
+  void aCompletedCancellationRecordsWhoAskedAndHowItEnded() {
+    Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
+    when(payments.createRefund(order.getId(), "pi_1", 1))
+        .thenReturn(new StripePaymentGateway.RefundResult("re_1", "pending"));
+
+    service.requestCancellation(order.getId(), "damaged", ADMIN);
+    service.requestCancellation(order.getId(), "clicked twice", ADMIN); // no-op, not recorded
+    service.confirmRefund(order.getId(), "re_1");
+    service.confirmRefund(order.getId(), "re_1"); // redelivered webhook, not recorded
+
+    List<AuditEntry> recorded = recorded(2);
+    AuditEntry requested = recorded.get(0);
+    assertThat(requested.getAction()).isEqualTo("order.cancel_requested");
+    assertThat(requested.getActorId()).isEqualTo("admin-1");
+    assertThat(requested.getActorEmail()).isEqualTo("admin@example.com");
+    assertThat(requested.getEntityId()).isEqualTo(order.getId());
+    assertThat(requested.getEntityLabel()).isEqualTo("GMR-2026-00001");
+    assertThat(requested.getDetails())
+        .isEqualTo(
+            Map.of("reason", "damaged", "amount_cents", 22_599L, "currency", "USD", "attempt", 1));
+    AuditEntry cancelled = recorded.get(1);
+    assertThat(cancelled.getAction()).isEqualTo("order.cancelled");
+    assertThat(cancelled.getActorId()).isEqualTo("system");
+    assertThat(cancelled.getDetails()).isEqualTo(Map.of("refund_id", "re_1"));
+  }
+
+  @Test
+  void aRefusedRefundRecordsStripesReason() {
+    Order order = givenOrder(OrderStatus.CONFIRMED, "pi_1");
+    when(payments.createRefund(anyLong(), anyString(), anyInt()))
+        .thenThrow(
+            new RefundRejectedException(
+                "refused",
+                new InvalidRequestException(
+                    "already refunded", null, "req_1", "charge_already_refunded", 400, null)));
+
+    assertThatThrownBy(() -> service.requestCancellation(order.getId(), "damaged", ADMIN))
+        .isInstanceOf(RefundRejectedException.class);
+
+    AuditEntry failed = recorded(2).get(1);
+    assertThat(failed.getAction()).isEqualTo("order.refund_failed");
+    assertThat(failed.getActorId()).isEqualTo("system");
+    assertThat(failed.getDetails())
+        .isEqualTo(Map.of("reason", "refund_rejected:charge_already_refunded", "attempt", 1));
+  }
+
+  @Test
+  void theWebhooksRefundIdIsKeptWhenItArrivesBeforeOurs() {
+    Order order = givenOrder(OrderStatus.REFUNDING, "pi_1"); // no refund id stored yet
+
+    service.confirmRefund(order.getId(), "re_9");
+
+    assertThat(order.getRefundId()).isEqualTo("re_9");
+    assertThat(recorded(1).get(0).getDetails()).isEqualTo(Map.of("refund_id", "re_9"));
+  }
+
+  private List<AuditEntry> recorded(int count) {
+    ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
+    verify(auditLog, times(count)).save(captor.capture());
+    return captor.getAllValues();
   }
 
   // ── Finding 1 (stranded REFUNDING order with no refundId) × Finding 3 (per-attempt key)

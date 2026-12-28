@@ -25,11 +25,11 @@ public interface OrderRepository
   Optional<Order> findByPaymentIntentId(String paymentIntentId);
 
   /**
-   * Row-locking fetch for {@code CancellationService.confirmRefund} (ADR-023). Without this, an
-   * overlapping refund-succeeded webhook and recovery-worker reconcile can both read REFUNDING,
-   * both pass the guard, and both emit an {@code OrderCancelled} row — Inventory would then return
-   * stock twice. {@code PESSIMISTIC_WRITE} blocks the second caller until the first commits, so it
-   * observes CANCELLED and no-ops instead.
+   * Row-locking fetch for every {@code CancellationService} write (ADR-023). Admin requests, refund
+   * webhooks and the recovery worker overlap. Without the lock, two of them can pass the same
+   * status guard and each write an event and an audit entry, or one can save a stale copy of the
+   * whole row over the other's transition. {@code PESSIMISTIC_WRITE} makes the second wait and see
+   * what the first committed.
    */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("SELECT o FROM Order o WHERE o.id = :id")

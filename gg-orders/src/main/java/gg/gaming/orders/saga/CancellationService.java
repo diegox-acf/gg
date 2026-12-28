@@ -6,6 +6,8 @@ import static gg.gaming.orders.common.OrderStatus.REFUNDING;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import gg.gaming.orders.audit.Actor;
+import gg.gaming.orders.audit.AuditLog;
 import gg.gaming.orders.common.OrderStatus;
 import gg.gaming.orders.common.Tracing;
 import gg.gaming.orders.order.Order;
@@ -17,6 +19,7 @@ import gg.gaming.orders.payment.PaymentGatewayException;
 import gg.gaming.orders.payment.RefundRejectedException;
 import gg.gaming.orders.payment.StripePaymentGateway;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -32,16 +35,19 @@ import org.springframework.transaction.support.TransactionTemplate;
  * the outcome of the submission is unknown (a timeout, a 5xx), the order stays REFUNDING, because
  * the money may already be on its way back.
  *
+ * <p>The request and its outcome are written to the {@link AuditLog} in the same transaction as the
+ * status change they describe (ADR-024).
+ *
  * <p>Stock returns exactly once, on entry to CANCELLED — the {@code OrderCancelled} outbox row is
  * written in the same transaction as the status change (ADR-006), so there is never a window where
  * the goods are back in the pool but the money is not. That "exactly once" also has to survive two
  * kinds of concurrency, not just sequential re-entry:
  *
  * <ul>
- *   <li><b>Overlapping callers of {@link #confirmRefund}</b> — the refund-succeeded webhook and a
- *       recovery-worker {@link #reconcile} can race. {@link #confirmRefund} locks the row ({@link
- *       OrderRepository#findByIdForUpdate}) so the second caller blocks until the first commits,
- *       then observes CANCELLED and no-ops instead of emitting a second event.
+ *   <li><b>Overlapping callers</b> — admin requests, refund webhooks and a recovery-worker {@link
+ *       #reconcile} can race. Every write locks the row ({@link OrderRepository#findByIdForUpdate})
+ *       so the second caller blocks until the first commits, then sees its result and no-ops
+ *       instead of emitting a second event or saving a stale row over it.
  *   <li><b>A refund whose id was never persisted</b> — a crash right after {@code createRefund}, or
  *       a submission with an unknown outcome. {@link #reconcile} looks the refund up at Stripe and
  *       only re-submits if there is none, under the same per-attempt idempotency key so it can't
@@ -71,6 +77,7 @@ public class CancellationService {
   private final OrderRepository orders;
   private final OutboxRepository outbox;
   private final StripePaymentGateway payments;
+  private final AuditLog audit;
   private final ObjectMapper objectMapper;
   private final TransactionTemplate tx;
 
@@ -78,11 +85,13 @@ public class CancellationService {
       OrderRepository orders,
       OutboxRepository outbox,
       StripePaymentGateway payments,
+      AuditLog audit,
       ObjectMapper objectMapper,
       PlatformTransactionManager txManager) {
     this.orders = orders;
     this.outbox = outbox;
     this.payments = payments;
+    this.audit = audit;
     this.objectMapper = objectMapper;
     this.tx = new TransactionTemplate(txManager);
   }
@@ -96,7 +105,7 @@ public class CancellationService {
    * new attempt is deliberately started. {@link #settleMissingRefund} reuses the same number so it
    * never mints a second live refund for one attempt.
    */
-  public OrderStatus requestCancellation(long orderId, String reason, String actor) {
+  public OrderStatus requestCancellation(long orderId, String reason, Actor actor) {
     BeginOutcome begin = tx.execute(status -> beginRefund(orderId, reason, actor));
     if (begin.settledStatus() != null) {
       return begin.settledStatus(); // idempotent re-entry
@@ -105,14 +114,14 @@ public class CancellationService {
     try {
       StripePaymentGateway.RefundResult refund =
           payments.createRefund(orderId, begin.paymentIntentId(), begin.attempt());
-      tx.executeWithoutResult(status -> managed(orderId).setRefundId(refund.id()));
+      saveRefundId(orderId, refund.id());
       log.info(
           "order {} REFUNDING — refund {} submitted ({})", orderId, refund.id(), refund.status());
       return REFUNDING;
     } catch (RefundRejectedException e) {
       // No refund was created, so no webhook will arrive. Put the order back.
       log.warn("order {} — Stripe refused the refund", orderId, e);
-      failRefund(orderId, "refund_rejected");
+      failRefund(orderId, e.reason());
       throw e;
     } catch (PaymentGatewayException e) {
       // Stripe may have created the refund. Reverting would make us ignore its webhook: money
@@ -126,8 +135,8 @@ public class CancellationService {
    * Guard + CONFIRMED → REFUNDING transition (incrementing the attempt counter), in one
    * transaction.
    */
-  private BeginOutcome beginRefund(long orderId, String reason, String actor) {
-    Order order = managed(orderId);
+  private BeginOutcome beginRefund(long orderId, String reason, Actor actor) {
+    Order order = lockedForUpdate(orderId);
     if (order.getStatus() == REFUNDING || order.getStatus() == CANCELLED) {
       return new BeginOutcome(order.getStatus(), null, 0);
     }
@@ -136,10 +145,37 @@ public class CancellationService {
     }
     order.setStatus(REFUNDING);
     order.setCancellationReason(reason);
-    order.setCancelledBy(actor);
+    order.setCancelledBy(actor.id());
     int attempt = order.getRefundAttempts() + 1;
     order.setRefundAttempts(attempt);
+    audit.record(
+        actor,
+        AuditLog.CANCEL_REQUESTED,
+        order,
+        Map.of(
+            "reason",
+            reason,
+            "amount_cents",
+            order.getTotalCents(),
+            "currency",
+            order.getCurrency(),
+            "attempt",
+            attempt));
     return new BeginOutcome(null, order.getPaymentIntentId(), attempt);
+  }
+
+  /**
+   * Stores the refund Stripe created. Its webhook may already have finished the attempt: a
+   * cancelled order still gets the id, but one that went back to CONFIRMED carries no trace of it.
+   */
+  private void saveRefundId(long orderId, String refundId) {
+    tx.executeWithoutResult(
+        status -> {
+          Order order = lockedForUpdate(orderId);
+          if (order.getStatus() != CONFIRMED) {
+            order.setRefundId(refundId);
+          }
+        });
   }
 
   /**
@@ -149,7 +185,7 @@ public class CancellationService {
    * webhook and a recovery-worker {@link #reconcile} can genuinely race — serializes instead of
    * both passing the REFUNDING guard and each writing an {@code OrderCancelled} row.
    */
-  public void confirmRefund(long orderId) {
+  public void confirmRefund(long orderId, String refundId) {
     tx.executeWithoutResult(
         status -> {
           Order order = lockedForUpdate(orderId);
@@ -162,6 +198,14 @@ public class CancellationService {
           }
           order.setStatus(CANCELLED);
           order.setCancelledAt(Instant.now());
+          if (order.getRefundId() == null) {
+            order.setRefundId(refundId);
+          }
+          audit.record(
+              Actor.SYSTEM,
+              AuditLog.CANCELLED,
+              order,
+              Collections.singletonMap("refund_id", order.getRefundId()));
           outbox.save(
               new OutboxEvent(
                   "Order",
@@ -175,15 +219,23 @@ public class CancellationService {
         });
   }
 
-  /** The refund failed or was refused: revert so the admin can retry. */
+  /**
+   * The refund failed or was refused: revert so the admin can retry. The order keeps no trace of
+   * the attempt, so the audit log is where the reason stays visible.
+   */
   public void failRefund(long orderId, String reason) {
     tx.executeWithoutResult(
         status -> {
-          Order order = managed(orderId);
+          Order order = lockedForUpdate(orderId);
           if (order.getStatus() != REFUNDING) {
             return;
           }
           revertToConfirmed(order);
+          audit.record(
+              Actor.SYSTEM,
+              AuditLog.REFUND_FAILED,
+              order,
+              Map.of("reason", reason, "attempt", order.getRefundAttempts()));
           log.warn("order {} refund failed ({}) — back to CONFIRMED", orderId, reason);
         });
   }
@@ -207,22 +259,23 @@ public class CancellationService {
     if (order.getStatus() != REFUNDING) {
       return;
     }
-    String status;
+    StripePaymentGateway.RefundResult refund;
     try {
-      status =
+      refund =
           order.getRefundId() == null
               ? settleMissingRefund(orderId, order)
-              : payments.getRefundStatus(order.getRefundId());
+              : new StripePaymentGateway.RefundResult(
+                  order.getRefundId(), payments.getRefundStatus(order.getRefundId()));
     } catch (RefundRejectedException e) {
       // The lookup found no refund and Stripe won't create one, so retrying can't help.
       log.warn("recover order {} — Stripe refused the refund", orderId, e);
-      failRefund(orderId, "refund_rejected");
+      failRefund(orderId, e.reason());
       return;
     } catch (PaymentGatewayException e) {
       log.warn("recover order {} — could not query Stripe; will retry next scan", orderId, e);
       return;
     }
-    applyRefundStatus(orderId, status);
+    applyRefundStatus(orderId, refund);
   }
 
   /**
@@ -233,7 +286,7 @@ public class CancellationService {
    * key: if the original request is still in flight, this returns its refund instead of creating a
    * second one and refunding the customer twice.
    */
-  private String settleMissingRefund(long orderId, Order order) {
+  private StripePaymentGateway.RefundResult settleMissingRefund(long orderId, Order order) {
     int attempt = order.getRefundAttempts();
     String paymentIntentId = order.getPaymentIntentId();
     log.warn("order {} REFUNDING with no refund id — settling (attempt {})", orderId, attempt);
@@ -241,16 +294,17 @@ public class CancellationService {
         payments
             .findRefund(paymentIntentId, attempt)
             .orElseGet(() -> payments.createRefund(orderId, paymentIntentId, attempt));
-    tx.executeWithoutResult(status -> managed(orderId).setRefundId(refund.id()));
-    return refund.status();
+    saveRefundId(orderId, refund.id());
+    return refund;
   }
 
-  private void applyRefundStatus(long orderId, String status) {
-    switch (status) {
-      case "succeeded" -> confirmRefund(orderId);
-      case "failed", "canceled" -> failRefund(orderId, "refund_" + status);
+  private void applyRefundStatus(long orderId, StripePaymentGateway.RefundResult refund) {
+    switch (refund.status()) {
+      case "succeeded" -> confirmRefund(orderId, refund.id());
+      case "failed", "canceled" -> failRefund(orderId, "refund_" + refund.status());
       // "pending" — Stripe is still working. Leave it; the webhook or a later scan resolves it.
-      default -> log.info("recover order {} — refund {}; leaving REFUNDING", orderId, status);
+      default ->
+          log.info("recover order {} — refund {}; leaving REFUNDING", orderId, refund.status());
     }
   }
 
