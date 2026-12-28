@@ -1,0 +1,1 @@
+url = "postgres://postgres:postgres@postgres-orders:5432/gg_orders?sslmode=disable"

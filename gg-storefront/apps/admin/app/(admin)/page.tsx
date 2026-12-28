@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { fetchOrderStats, listOrders } from "@/lib/orders/admin-client";
 import { listStock } from "@/lib/inventory/admin-client";
-import { fetchProducts, fetchCategories } from "@/lib/catalog/client";
+import { fetchAllProducts, fetchCategories } from "@/lib/catalog/client";
 import { formatCents, formatDateTime } from "@/lib/format";
 import { MetricCard } from "@/components/admin/metric-card";
 import { OrderStatusBadge } from "@/components/admin/order-status-badge";
@@ -12,15 +12,14 @@ export default async function DashboardPage() {
   const [statsR, lowStockR, productsR, categoriesR, recentR] = await Promise.allSettled([
     fetchOrderStats(),
     listStock({ lowStock: true, threshold: 5, size: 1 }),
-    fetchProducts({ pageSize: 500 }),
+    fetchAllProducts(),
     fetchCategories(),
     listOrders({ size: 6 }),
   ]);
 
   const stats = statsR.status === "fulfilled" ? statsR.value : null;
   const lowStock = lowStockR.status === "fulfilled" ? lowStockR.value.total_elements : null;
-  const products =
-    productsR.status === "fulfilled" ? (productsR.value.products?.length ?? 0) : null;
+  const products = productsR.status === "fulfilled" ? productsR.value.length : null;
   const categories =
     categoriesR.status === "fulfilled" ? (categoriesR.value.categories?.length ?? 0) : null;
   const recent = recentR.status === "fulfilled" ? recentR.value.items : [];

@@ -56,6 +56,27 @@ export function listStock(
   return getJSON<StockPage>(`/admin/stock${q ? `?${q}` : ""}`);
 }
 
+// All stock rows as a product_id → Stock map. First page reveals the page count;
+// the rest are fetched in parallel. (size is capped at 100 server-side.)
+export async function fetchAllStock(): Promise<Map<number, Stock>> {
+  const SIZE = 100;
+  const first = await listStock({ size: SIZE, page: 0 });
+  const map = new Map<number, Stock>();
+  for (const s of first.items) map.set(s.product_id, s);
+
+  if (first.total_pages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: first.total_pages - 1 }, (_, i) =>
+        listStock({ size: SIZE, page: i + 1 }),
+      ),
+    );
+    for (const pg of rest) {
+      for (const s of pg.items) map.set(s.product_id, s);
+    }
+  }
+  return map;
+}
+
 /** Admin restock: increase a product's available stock by `quantity` (> 0). */
 export async function restock(productId: number, quantity: number): Promise<Stock> {
   const controller = new AbortController();

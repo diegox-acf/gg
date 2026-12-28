@@ -1,22 +1,33 @@
 import Link from "next/link";
 import { Plus, Pencil } from "lucide-react";
-import { fetchProducts } from "@/lib/catalog/client";
+import { fetchAllProducts, type CatalogProduct } from "@/lib/catalog/client";
 import { formatCents } from "@/lib/format";
+import { Pagination } from "@/components/admin/pagination";
 import { StockStatusBadge } from "@/components/admin/stock-status-badge";
 import { DeleteProductButton } from "@/components/admin/delete-product-button";
 
-// Read-only catalog view. The catalog list API paginates by opaque token rather than
-// page number, so this shows a generous first page (the catalog is a few hundred items).
-const PAGE_SIZE = 500;
+// The catalog list API paginates by opaque token rather than page number (and caps
+// page_size at 100), so the BFF walks every page and pages the joined result itself.
+const PAGE_SIZE = 25;
 
-export default async function ProductsPage() {
-  let products: Awaited<ReturnType<typeof fetchProducts>>["products"] = null;
+export default async function ProductsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
+  const sp = await searchParams;
+  const page = Math.max(parseInt(sp.page ?? "0", 10) || 0, 0);
+
+  let all: CatalogProduct[] = [];
   let error = false;
   try {
-    products = (await fetchProducts({ pageSize: PAGE_SIZE })).products;
+    all = await fetchAllProducts();
   } catch {
     error = true;
   }
+
+  const totalPages = Math.max(Math.ceil(all.length / PAGE_SIZE), 1);
+  const products = all.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
 
   return (
     <div>
@@ -39,7 +50,7 @@ export default async function ProductsPage() {
       ) : (
         <>
           <p className="mt-4 font-body text-[12px] text-fg-3">
-            {products?.length ?? 0} product{(products?.length ?? 0) === 1 ? "" : "s"}
+            {all.length} product{all.length === 1 ? "" : "s"}
           </p>
           <div className="mt-2 overflow-hidden border border-border bg-surface clip-cyber">
             <table className="w-full text-left">
@@ -54,7 +65,7 @@ export default async function ProductsPage() {
                 </tr>
               </thead>
               <tbody className="font-body text-[13px] text-fg-1">
-                {!products || products.length === 0 ? (
+                {products.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-fg-3">
                       No products.
@@ -95,6 +106,7 @@ export default async function ProductsPage() {
               </tbody>
             </table>
           </div>
+          <Pagination basePath="/products" params={{}} page={page} totalPages={totalPages} />
         </>
       )}
     </div>
