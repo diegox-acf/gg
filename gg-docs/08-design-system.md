@@ -73,8 +73,7 @@ These are the canonical values. The `colors_and_type.css` file in
 
 ## Typography
 
-> **Canonical fonts: Orbitron + Roboto.** The older copy in `gg-design-system/`
-> still lists Barlow and DM Sans; ignore it.
+> **Canonical fonts: Orbitron + Roboto.**
 
 ### Font stacks
 
