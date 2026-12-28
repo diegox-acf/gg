@@ -5,6 +5,7 @@ import { getOrder, OrderNotFoundError } from "@/lib/orders/admin-client";
 import { formatCents, formatDateTime } from "@/lib/format";
 import { CancelOrderButton } from "@/components/admin/cancel-order-button";
 import { OrderStatusBadge } from "@/components/admin/order-status-badge";
+import { RefundProgress } from "@/components/admin/refund-progress";
 
 export default async function OrderDetailPage({
   params,
@@ -50,11 +51,7 @@ export default async function OrderDetailPage({
           />
         </div>
       )}
-      {order.status === "REFUNDING" && (
-        <p className="mt-4 font-body text-[13px] text-warning">
-          Refund in progress. Waiting for Stripe to confirm it.
-        </p>
-      )}
+      {order.status === "REFUNDING" && <RefundProgress orderId={order.id} />}
 
       <div className="mt-6 overflow-hidden border border-border bg-surface clip-cyber">
         <table className="w-full text-left">
