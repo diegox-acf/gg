@@ -1,7 +1,7 @@
 # Admin audit log — design
 
 **Date:** 2026-12-28
-**Status:** Approved. Backend implemented (ADR-024); admin UI not yet
+**Status:** Implemented (ADR-024)
 **Phase:** 5 — admin console, Milestone 2 (the last item)
 **Related:** ADR-006 (outbox), ADR-013 (compose only), ADR-022 (admin RBAC), ADR-023 (cancellation)
 
