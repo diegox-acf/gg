@@ -86,7 +86,8 @@ These are the canonical values. The `colors_and_type.css` file in
 | Body / UI | `'Roboto'` | `system-ui, sans-serif` |
 | Mono / Specs | `'Roboto Mono'` | `'Courier New', monospace` |
 
-Font assets are in `gg-gaming-design-system/assets/fonts/`.
+Font assets are in `gg-design-system/assets/fonts/`. The apps load their own smaller web versions from
+`gg-storefront/packages/ui/src/fonts/`, so builds never download fonts.
 
 ### Where each font is used
 
