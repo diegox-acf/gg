@@ -25,7 +25,6 @@ migrate-down:
 
 docker-build:
 	docker buildx build \
-		--platform linux/arm64 \
 		--file docker/Dockerfile \
 		--tag $(IMAGE):local \
 		.
