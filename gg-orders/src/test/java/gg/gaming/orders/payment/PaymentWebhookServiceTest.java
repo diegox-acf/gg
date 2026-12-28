@@ -21,6 +21,8 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Signature-verification and dispatch behaviour of the webhook handler with collaborators mocked.
@@ -100,6 +102,63 @@ class PaymentWebhookServiceTest {
   }
 
   @Test
+  void aChargeRefundedWithoutARefundStatusDoesNotAssumeSuccess() {
+    givenOrder(99L, "pi_abc");
+    // Since API version 2022-11-15 a Charge no longer includes its refunds, so this event says
+    // that a refund exists but not whether it succeeded. The refund.* events carry the status.
+    String payload =
+        """
+        {"id": "evt_1c", "object": "event", "type": "charge.refunded", "data": {"object":
+          {"id": "ch_1", "object": "charge", "payment_intent": "pi_abc", "refunded": true,
+           "status": "succeeded"}}}
+        """;
+
+    service.handle(payload, validSignature(payload));
+
+    verifyNoInteractions(cancellation);
+    verify(events, never()).save(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"refund.created", "refund.updated", "charge.refund.updated"})
+  void aSucceededRefundEventConfirmsTheRefund(String type) {
+    givenOrder(99L, "pi_abc");
+    String payload = refundPayload("evt_4", type, "pi_abc", "succeeded", "{}");
+
+    service.handle(payload, validSignature(payload));
+
+    verify(cancellation).confirmRefund(99L);
+    verify(events).save(any());
+  }
+
+  @Test
+  void aRefundFailedEventFailsTheRefund() {
+    givenOrder(99L, "pi_abc");
+    String payload = refundPayload("evt_5", "refund.failed", "pi_abc", "failed", "{}");
+
+    service.handle(payload, validSignature(payload));
+
+    verify(cancellation).failRefund(eq(99L), anyString());
+  }
+
+  @Test
+  void anEventFromAnEarlierRefundAttemptIsIgnored() {
+    Order order = givenOrder(99L, "pi_abc");
+    when(order.getRefundAttempts()).thenReturn(2);
+    String stale =
+        refundPayload("evt_6", "refund.failed", "pi_abc", "failed", "{\"refund_attempt\":\"1\"}");
+    String current =
+        refundPayload(
+            "evt_7", "refund.updated", "pi_abc", "succeeded", "{\"refund_attempt\":\"2\"}");
+
+    service.handle(stale, validSignature(stale));
+    verifyNoInteractions(cancellation); // attempt 1's failure must not undo attempt 2
+
+    service.handle(current, validSignature(current));
+    verify(cancellation).confirmRefund(99L);
+  }
+
+  @Test
   void aFailedRefundUpdateFailsTheRefund() {
     givenOrder(99L, "pi_abc");
     String payload = refundUpdatedPayload("evt_2", "pi_abc", "failed");
@@ -153,10 +212,11 @@ class PaymentWebhookServiceTest {
   }
 
   /** Stubs {@code orders.findByPaymentIntentId} to resolve the given PaymentIntent to an order. */
-  private void givenOrder(long orderId, String paymentIntentId) {
+  private Order givenOrder(long orderId, String paymentIntentId) {
     Order order = mock(Order.class);
     when(order.getId()).thenReturn(orderId);
     when(orders.findByPaymentIntentId(paymentIntentId)).thenReturn(Optional.of(order));
+    return order;
   }
 
   /**
@@ -276,13 +336,19 @@ class PaymentWebhookServiceTest {
    */
   private static String refundUpdatedPayload(
       String eventId, String paymentIntentId, String status) {
+    return refundPayload(eventId, "charge.refund.updated", paymentIntentId, status, "{}");
+  }
+
+  /** The refund.* events share {@code charge.refund.updated}'s shape: the object is a Refund. */
+  private static String refundPayload(
+      String eventId, String type, String paymentIntentId, String status, String metadata) {
     return """
         {
           "id": "%s",
           "object": "event",
           "api_version": "2024-06-20",
           "created": 1685904451,
-          "type": "charge.refund.updated",
+          "type": "%s",
           "livemode": false,
           "pending_webhooks": 1,
           "data": {
@@ -294,7 +360,7 @@ class PaymentWebhookServiceTest {
               "charge": "ch_3NG8Du2eZvKYlo2C0zvOTQyU",
               "created": 1685904451,
               "currency": "usd",
-              "metadata": {},
+              "metadata": %s,
               "payment_intent": "%s",
               "reason": null,
               "receipt_number": null,
@@ -303,7 +369,7 @@ class PaymentWebhookServiceTest {
           }
         }
         """
-        .formatted(eventId, paymentIntentId, status);
+        .formatted(eventId, type, metadata, paymentIntentId, status);
   }
 
   /** Builds a valid {@code Stripe-Signature} header for the payload, as Stripe would. */

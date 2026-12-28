@@ -11,6 +11,7 @@ import gg.gaming.orders.order.OrderRepository;
 import gg.gaming.orders.saga.CancellationService;
 import gg.gaming.orders.saga.SagaOrchestrator;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -41,7 +42,10 @@ public class PaymentWebhookService {
   private static final String EVENT_SUCCEEDED = "payment_intent.succeeded";
   private static final String EVENT_FAILED = "payment_intent.payment_failed";
   private static final String EVENT_REFUNDED = "charge.refunded";
-  private static final String EVENT_REFUND_UPDATED = "charge.refund.updated";
+
+  /** Events whose object is the Refund itself, so they state the refund's real status. */
+  private static final Set<String> REFUND_EVENTS =
+      Set.of("refund.created", "refund.updated", "refund.failed", "charge.refund.updated");
 
   private final PaymentProperties props;
   private final PaymentEventRepository events;
@@ -79,7 +83,7 @@ public class PaymentWebhookService {
     }
 
     String type = event.getType();
-    boolean isRefundEvent = EVENT_REFUNDED.equals(type) || EVENT_REFUND_UPDATED.equals(type);
+    boolean isRefundEvent = EVENT_REFUNDED.equals(type) || REFUND_EVENTS.contains(type);
     if (!EVENT_SUCCEEDED.equals(type) && !EVENT_FAILED.equals(type) && !isRefundEvent) {
       log.debug("ignoring webhook {} of type {}", event.getId(), type);
       return;
@@ -108,9 +112,8 @@ public class PaymentWebhookService {
   }
 
   /**
-   * Refund events carry a Charge or Refund in {@code data.object}, not a PaymentIntent — and its
-   * metadata does not carry our order_id. Both objects expose {@code payment_intent}, so the order
-   * is resolved by that instead.
+   * Refund events carry a Charge or Refund in {@code data.object}, not a PaymentIntent. Both expose
+   * {@code payment_intent}, so the order is resolved by that.
    */
   private void handleRefund(String payload, Event event, String type) {
     JsonNode object = dataObject(payload, event.getId());
@@ -130,15 +133,27 @@ public class PaymentWebhookService {
     long orderId = order.get().getId();
 
     // charge.refunded fires when a refund is *created*, which can itself be "pending" — it does
-    // NOT mean the refund succeeded. The Charge's own top-level status reflects the charge, not
-    // the refund, so the real refund status is read from the nested refunds list (the refund that
-    // triggered this event is always refunds.data[0]). Older API versions that don't expand the
-    // list fall back to "succeeded", the pre-expansion assumption.
-    // charge.refund.updated carries the refund's status directly.
-    String status =
-        EVENT_REFUNDED.equals(type)
-            ? object.path("refunds").path("data").path(0).path("status").asText("succeeded")
-            : object.path("status").asText("");
+    // NOT mean the refund succeeded, and the Charge's own status is about the charge. Older API
+    // versions nest the refund that triggered the event as refunds.data[0]; since 2022-11-15 it is
+    // absent, so the event tells us nothing and the refund.* events decide.
+    JsonNode refund =
+        EVENT_REFUNDED.equals(type) ? object.path("refunds").path("data").path(0) : object;
+
+    // One failure can arrive as several events. A late one from an earlier attempt must not undo
+    // the attempt now in progress. Refunds made outside the console carry no attempt.
+    String attempt = refund.path("metadata").path(StripePaymentGateway.REFUND_ATTEMPT).asText("");
+    int currentAttempt = order.get().getRefundAttempts();
+    if (!attempt.isEmpty() && !attempt.equals(Integer.toString(currentAttempt))) {
+      log.info(
+          "refund webhook {} is for attempt {} of order {}, now on {} — ignoring",
+          event.getId(),
+          attempt,
+          orderId,
+          currentAttempt);
+      return;
+    }
+
+    String status = refund.path("status").asText("");
     switch (status) {
       case "succeeded" -> cancellation.confirmRefund(orderId);
       case "failed", "canceled" -> cancellation.failRefund(orderId, "refund_" + status);
