@@ -288,8 +288,8 @@ CREATE INDEX idx_outbox_pending ON outbox (created_at) WHERE published_at IS NUL
 
 | Topic | Event type | Published by | Consumed by |
 |---|---|---|---|
-| `orders.order-created` | `OrderPlaced` | Orders outbox poller | Inventory (start reservation) |
-| `orders.order-cancelled` | `OrderFailed`, `OrderCancelled` | Orders outbox poller | Inventory (release reservation) |
+| `orders.order-created` | `OrderPlaced`, `OrderConfirmed`, `OrderFailed`, `OrderCancelled` | Orders outbox poller | Inventory (commit / release / return stock; ignores `OrderPlaced`, since reserve is REST — ADR-018) |
+| `orders.order-cancelled` | — (provisioned, unused) | — | — |
 | `inventory.stock-reserved` | `StockReserved` | Inventory outbox poller | Orders (advance saga to PAYING) |
 | `inventory.stock-released` | `StockReleased`, `StockExpired`, `StockReturned` | Inventory outbox poller | Orders (mark saga FAILED if mid-flight) |
 | `catalog.product-updated` | `ProductUpdated` | Catalog outbox poller | Inventory (sync stock_status hint on products) |

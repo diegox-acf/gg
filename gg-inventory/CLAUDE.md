@@ -9,8 +9,8 @@
 Stock and reservations for the checkout saga. Owns `stock` and `reservations`
 only — never products (Catalog owns those) or orders (Orders owns those). All
 cross-domain references are bare `product_id` / `order_id` columns with **no FK**.
-Called synchronously by Orders (reserve), and—from a later milestone—commits/
-releases in response to `OrderConfirmed`/`OrderFailed` Kafka events.
+Called synchronously by Orders (reserve), and commits, releases or returns stock in
+response to `OrderConfirmed`/`OrderFailed`/`OrderCancelled` Kafka events.
 
 ## Package layout
 
