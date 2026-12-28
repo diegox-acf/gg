@@ -7,13 +7,20 @@ import { adminHeaders } from "@/lib/api/admin-headers";
 
 const BASE_URL = process.env.ORDERS_API_URL ?? "http://localhost:8083";
 const TIMEOUT_MS = 8000;
+// Cancelling waits on Stripe, which can retry before it answers.
+const CANCEL_TIMEOUT_MS = 20_000;
 
-export type OrderStatus =
-  | "PENDING"
-  | "RESERVING"
-  | "PAYING"
-  | "CONFIRMED"
-  | "FAILED";
+export const ORDER_STATUSES = [
+  "PENDING",
+  "RESERVING",
+  "PAYING",
+  "CONFIRMED",
+  "FAILED",
+  "REFUNDING",
+  "CANCELLED",
+] as const;
+
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export interface OrderSummary {
   id: number;
@@ -81,6 +88,17 @@ export class OrderNotFoundError extends Error {
   }
 }
 
+/** Orders answered a cancel request with an error status (no answer at all is a plain Error). */
+export class OrderCancelError extends Error {
+  constructor(
+    id: number,
+    public readonly status: number,
+  ) {
+    super(`orders cancel ${id} → ${status}`);
+    this.name = "OrderCancelError";
+  }
+}
+
 async function getJSON<T>(path: string): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -115,4 +133,23 @@ export function fetchOrderStats(): Promise<OrderStats> {
 
 export function getOrder(id: number): Promise<Order> {
   return getJSON<Order>(`/orders/${id}`);
+}
+
+/**
+ * Admin cancel: refunds the order in full and returns its stock. Resolves once the refund is
+ * submitted (the order is then REFUNDING); Stripe's webhook moves it to CANCELLED later.
+ */
+export async function cancelOrder(id: number, reason: string): Promise<void> {
+  const res = await fetch(`${BASE_URL}/admin/orders/${id}/cancel`, {
+    method: "POST",
+    signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS),
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      ...(await adminHeaders()),
+    },
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) throw new OrderCancelError(id, res.status);
 }

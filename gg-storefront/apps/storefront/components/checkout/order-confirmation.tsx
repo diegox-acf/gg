@@ -42,6 +42,11 @@ export function OrderConfirmation() {
     const tick = async () => {
       const res = await getOrderStatus(order.id);
       if (!active) return;
+      // Cancelled since checkout (page reopened later): there is no payment left to confirm.
+      if (res && (res.status === "REFUNDING" || res.status === "CANCELLED")) {
+        router.replace("/account/orders");
+        return;
+      }
       if (res) setStatus(res.status);
       polls += 1;
       if (res && (res.status === "CONFIRMED" || res.status === "FAILED")) return; // terminal
@@ -52,7 +57,7 @@ export function OrderConfirmation() {
       active = false;
       clearTimeout(timer);
     };
-  }, [order]);
+  }, [order, router]);
 
   if (!hydrated || !order) return null;
 

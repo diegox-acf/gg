@@ -23,7 +23,9 @@ export type OrderStatus =
   | "RESERVING"
   | "PAYING"
   | "CONFIRMED"
-  | "FAILED";
+  | "FAILED"
+  | "REFUNDING"
+  | "CANCELLED";
 
 export interface Order {
   id: number;

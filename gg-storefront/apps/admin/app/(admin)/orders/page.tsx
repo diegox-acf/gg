@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { cn } from "@gg/ui";
-import { listOrders } from "@/lib/orders/admin-client";
+import { listOrders, ORDER_STATUSES } from "@/lib/orders/admin-client";
 import { formatCents, formatDateTime } from "@/lib/format";
 import { OrderStatusBadge } from "@/components/admin/order-status-badge";
 import { Pagination } from "@/components/admin/pagination";
 
 const SIZE = 20;
-const FILTERS = ["ALL", "PENDING", "RESERVING", "PAYING", "CONFIRMED", "FAILED"] as const;
+const FILTERS = ["ALL", ...ORDER_STATUSES] as const;
 
 export default async function OrdersPage({
   searchParams,
