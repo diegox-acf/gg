@@ -59,7 +59,11 @@ SET sku = $2, slug = $3, name = $4, brand = $5, description = $6, category_id = 
 WHERE id = $1
 RETURNING ` + productWriteCols
 
-const queryDeleteProduct = `DELETE FROM products WHERE id = $1 RETURNING id`
+const queryLockProduct = `SELECT ` + productWriteCols + ` FROM products WHERE id = $1 FOR UPDATE`
+
+const queryDeleteProduct = `DELETE FROM products WHERE id = $1 RETURNING ` + productWriteCols
+
+const queryProductName = `SELECT name FROM products WHERE id = $1`
 
 const queryListCategories = `
 SELECT id, slug, label, icon, created_at
@@ -82,4 +86,16 @@ WHERE product_id = $1
 ORDER BY position, id`
 
 const queryDeleteImage = `
-DELETE FROM product_images WHERE id = $1 RETURNING key`
+DELETE FROM product_images WHERE id = $1 RETURNING product_id, key`
+
+const queryInsertAudit = `
+INSERT INTO audit_log (actor_id, actor_email, action, entity_type, entity_id, entity_label, details, trace_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`
+
+const queryListAudit = `
+SELECT id, occurred_at, actor_id, actor_email, action, entity_type, entity_id, entity_label, details, trace_id
+FROM audit_log
+WHERE ($1::bigint = 0 OR id < $1)
+  AND ($2::text = '' OR (entity_type = $2 AND entity_id = $3))
+ORDER BY id DESC
+LIMIT $4`

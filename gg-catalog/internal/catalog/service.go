@@ -87,7 +87,7 @@ func (s *Service) ListCategories(ctx context.Context) ([]*Category, error) {
 	return s.repo.ListCategories(ctx)
 }
 
-func (s *Service) UploadImage(ctx context.Context, productID int64, filename string, r io.Reader, size int64, contentType string) (*ProductImage, error) {
+func (s *Service) UploadImage(ctx context.Context, actor Actor, productID int64, filename string, r io.Reader, size int64, contentType string) (*ProductImage, error) {
 	if productID <= 0 {
 		return nil, fmt.Errorf("invalid product id: %d", productID)
 	}
@@ -102,7 +102,7 @@ func (s *Service) UploadImage(ctx context.Context, productID int64, filename str
 		return nil, fmt.Errorf("store image: %w", err)
 	}
 
-	img, err := s.repo.SaveImage(ctx, &ProductImage{ProductID: productID, Key: key})
+	img, err := s.repo.SaveImage(ctx, actor, &ProductImage{ProductID: productID, Key: key})
 	if err != nil {
 		_ = s.images.Delete(ctx, key) // best-effort rollback
 		return nil, fmt.Errorf("save image metadata: %w", err)
@@ -126,11 +126,11 @@ func (s *Service) ListImages(ctx context.Context, productID int64) ([]*ProductIm
 	return imgs, nil
 }
 
-func (s *Service) DeleteImage(ctx context.Context, id int64) error {
+func (s *Service) DeleteImage(ctx context.Context, actor Actor, id int64) error {
 	if id <= 0 {
 		return fmt.Errorf("invalid image id: %d", id)
 	}
-	key, err := s.repo.DeleteImage(ctx, id)
+	key, err := s.repo.DeleteImage(ctx, actor, id)
 	if err != nil {
 		return fmt.Errorf("delete image: %w", err)
 	}
@@ -139,17 +139,17 @@ func (s *Service) DeleteImage(ctx context.Context, id int64) error {
 }
 
 // CreateProduct validates and inserts a new product (admin).
-func (s *Service) CreateProduct(ctx context.Context, in ProductWrite) (*Product, error) {
+func (s *Service) CreateProduct(ctx context.Context, actor Actor, in ProductWrite) (*Product, error) {
 	norm, err := validateProductWrite(in)
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.CreateProduct(ctx, norm)
+	return s.repo.CreateProduct(ctx, actor, norm)
 }
 
 // UpdateProduct validates and replaces a product's mutable fields (admin). Returns
 // pgx.ErrNoRows (via the repo) when the id does not exist.
-func (s *Service) UpdateProduct(ctx context.Context, id int64, in ProductWrite) (*Product, error) {
+func (s *Service) UpdateProduct(ctx context.Context, actor Actor, id int64, in ProductWrite) (*Product, error) {
 	if id <= 0 {
 		return nil, fmt.Errorf("%w: invalid product id", ErrInvalidProduct)
 	}
@@ -157,15 +157,20 @@ func (s *Service) UpdateProduct(ctx context.Context, id int64, in ProductWrite) 
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.UpdateProduct(ctx, id, norm)
+	return s.repo.UpdateProduct(ctx, actor, id, norm)
 }
 
 // DeleteProduct removes a product (admin). Returns pgx.ErrNoRows when not found.
-func (s *Service) DeleteProduct(ctx context.Context, id int64) error {
+func (s *Service) DeleteProduct(ctx context.Context, actor Actor, id int64) error {
 	if id <= 0 {
 		return fmt.Errorf("%w: invalid product id", ErrInvalidProduct)
 	}
-	return s.repo.DeleteProduct(ctx, id)
+	return s.repo.DeleteProduct(ctx, actor, id)
+}
+
+// ListAudit returns a page of the audit log, newest first (admin).
+func (s *Service) ListAudit(ctx context.Context, filter AuditFilter) (*AuditPage, error) {
+	return s.repo.ListAudit(ctx, filter)
 }
 
 // validateProductWrite trims, defaults, and checks a product write. Required: sku,

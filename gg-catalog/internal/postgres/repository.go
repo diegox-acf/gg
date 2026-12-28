@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/diegox-acf/gg-catalog/internal/catalog"
@@ -105,44 +106,80 @@ func (r *Repository) GetProductsByIDs(ctx context.Context, ids []int64) ([]*cata
 	return products, rows.Err()
 }
 
-func (r *Repository) CreateProduct(ctx context.Context, in catalog.ProductWrite) (*catalog.Product, error) {
-	p := &catalog.Product{}
-	err := r.pool.QueryRow(ctx, queryInsertProduct,
-		in.SKU, in.Slug, in.Name, in.Brand, in.Description, in.CategoryID,
-		in.PriceCents, in.Currency, string(in.Specs), in.StockStatus,
-	).Scan(
-		&p.ID, &p.SKU, &p.Slug, &p.Name, &p.Brand, &p.Description,
-		&p.CategoryID, &p.PriceCents, &p.Currency, &p.Specs, &p.StockStatus,
-		&p.CreatedAt, &p.UpdatedAt,
-	)
+func (r *Repository) CreateProduct(ctx context.Context, actor catalog.Actor, in catalog.ProductWrite) (*catalog.Product, error) {
+	var p *catalog.Product
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var err error
+		p, err = scanProductWrite(tx.QueryRow(ctx, queryInsertProduct,
+			in.SKU, in.Slug, in.Name, in.Brand, in.Description, in.CategoryID,
+			in.PriceCents, in.Currency, string(in.Specs), in.StockStatus,
+		))
+		if err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, actor, catalog.AuditProductCreated, p.ID, p.Name,
+			map[string]any{"product": catalog.ProductFields(p)})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create product: %w", err)
 	}
 	return p, nil
 }
 
-func (r *Repository) UpdateProduct(ctx context.Context, id int64, in catalog.ProductWrite) (*catalog.Product, error) {
-	p := &catalog.Product{}
-	err := r.pool.QueryRow(ctx, queryUpdateProduct,
-		id, in.SKU, in.Slug, in.Name, in.Brand, in.Description, in.CategoryID,
-		in.PriceCents, in.Currency, string(in.Specs), in.StockStatus,
-	).Scan(
-		&p.ID, &p.SKU, &p.Slug, &p.Name, &p.Brand, &p.Description,
-		&p.CategoryID, &p.PriceCents, &p.Currency, &p.Specs, &p.StockStatus,
-		&p.CreatedAt, &p.UpdatedAt,
-	)
+func (r *Repository) UpdateProduct(ctx context.Context, actor catalog.Actor, id int64, in catalog.ProductWrite) (*catalog.Product, error) {
+	var p *catalog.Product
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Locked, so the old values recorded are the ones this update replaces.
+		before, err := scanProductWrite(tx.QueryRow(ctx, queryLockProduct, id))
+		if err != nil {
+			return err
+		}
+		p, err = scanProductWrite(tx.QueryRow(ctx, queryUpdateProduct,
+			id, in.SKU, in.Slug, in.Name, in.Brand, in.Description, in.CategoryID,
+			in.PriceCents, in.Currency, string(in.Specs), in.StockStatus,
+		))
+		if err != nil {
+			return err
+		}
+		changes := catalog.ProductChanges(before, p)
+		if len(changes) == 0 {
+			return nil
+		}
+		return recordAudit(ctx, tx, actor, catalog.AuditProductUpdated, p.ID, p.Name,
+			map[string]any{"changes": changes})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("update product %d: %w", id, err)
 	}
 	return p, nil
 }
 
-func (r *Repository) DeleteProduct(ctx context.Context, id int64) error {
-	var deleted int64
-	if err := r.pool.QueryRow(ctx, queryDeleteProduct, id).Scan(&deleted); err != nil {
+func (r *Repository) DeleteProduct(ctx context.Context, actor catalog.Actor, id int64) error {
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		p, err := scanProductWrite(tx.QueryRow(ctx, queryDeleteProduct, id))
+		if err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, actor, catalog.AuditProductDeleted, p.ID, p.Name,
+			map[string]any{"product": catalog.ProductFields(p)})
+	})
+	if err != nil {
 		return fmt.Errorf("delete product %d: %w", id, err)
 	}
 	return nil
+}
+
+// scanProductWrite scans productWriteCols.
+func scanProductWrite(row pgx.Row) (*catalog.Product, error) {
+	p := &catalog.Product{}
+	if err := row.Scan(
+		&p.ID, &p.SKU, &p.Slug, &p.Name, &p.Brand, &p.Description,
+		&p.CategoryID, &p.PriceCents, &p.Currency, &p.Specs, &p.StockStatus,
+		&p.CreatedAt, &p.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func (r *Repository) ListCategories(ctx context.Context) ([]*catalog.Category, error) {
@@ -163,11 +200,16 @@ func (r *Repository) ListCategories(ctx context.Context) ([]*catalog.Category, e
 	return categories, rows.Err()
 }
 
-func (r *Repository) SaveImage(ctx context.Context, img *catalog.ProductImage) (*catalog.ProductImage, error) {
+func (r *Repository) SaveImage(ctx context.Context, actor catalog.Actor, img *catalog.ProductImage) (*catalog.ProductImage, error) {
 	out := &catalog.ProductImage{}
-	err := r.pool.QueryRow(ctx, querySaveImage, img.ProductID, img.Key).Scan(
-		&out.ID, &out.ProductID, &out.Key, &out.Position, &out.CreatedAt,
-	)
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, querySaveImage, img.ProductID, img.Key).Scan(
+			&out.ID, &out.ProductID, &out.Key, &out.Position, &out.CreatedAt,
+		); err != nil {
+			return err
+		}
+		return recordImageAudit(ctx, tx, actor, catalog.AuditImageUploaded, out)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("save image: %w", err)
 	}
@@ -192,10 +234,26 @@ func (r *Repository) ListImages(ctx context.Context, productID int64) ([]*catalo
 	return imgs, rows.Err()
 }
 
-func (r *Repository) DeleteImage(ctx context.Context, id int64) (string, error) {
-	var key string
-	if err := r.pool.QueryRow(ctx, queryDeleteImage, id).Scan(&key); err != nil {
+func (r *Repository) DeleteImage(ctx context.Context, actor catalog.Actor, id int64) (string, error) {
+	img := &catalog.ProductImage{ID: id}
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, queryDeleteImage, id).Scan(&img.ProductID, &img.Key); err != nil {
+			return err
+		}
+		return recordImageAudit(ctx, tx, actor, catalog.AuditImageDeleted, img)
+	})
+	if err != nil {
 		return "", fmt.Errorf("delete image %d: %w", id, err)
 	}
-	return key, nil
+	return img.Key, nil
+}
+
+// recordImageAudit files an image change under its product, so it shows in the product's history.
+func recordImageAudit(ctx context.Context, tx pgx.Tx, actor catalog.Actor, action string, img *catalog.ProductImage) error {
+	var name string
+	if err := tx.QueryRow(ctx, queryProductName, img.ProductID).Scan(&name); err != nil {
+		return fmt.Errorf("get product %d name: %w", img.ProductID, err)
+	}
+	return recordAudit(ctx, tx, actor, action, img.ProductID, name,
+		map[string]any{"image_id": img.ID, "image_key": img.Key})
 }

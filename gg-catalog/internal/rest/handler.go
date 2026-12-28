@@ -46,17 +46,19 @@ func NewRouter(logger *slog.Logger, svc *catalog.Service, imageHandler http.Hand
 		r.Get("/products/slug/{slug}", getProductBySlugHandler(svc))
 		r.Get("/products/{id}", getProductHandler(svc))
 		r.Get("/products/{id}/images", listImagesHandler(svc))
-		r.Post("/products/{id}/images", uploadImageHandler(svc))
-		r.Delete("/images/{id}", deleteImageHandler(svc))
 
-		// Admin product writes (gg-admin console). Guarded by the admin role (ADR-022).
+		// Admin writes. Guarded by the admin role (ADR-022) and audited (ADR-024).
 		r.Group(func(r chi.Router) {
-			r.Use(RequireAdmin)
+			r.Use(RequireAdmin, RequireActor)
 			r.Post("/products", createProductHandler(svc))
 			r.Put("/products/{id}", updateProductHandler(svc))
 			r.Delete("/products/{id}", deleteProductHandler(svc))
+			r.Post("/products/{id}/images", uploadImageHandler(svc))
+			r.Delete("/images/{id}", deleteImageHandler(svc))
 		})
 	})
+
+	r.With(RequireAdmin).Get("/admin/audit", listAuditHandler(svc))
 
 	return r
 }
@@ -189,7 +191,7 @@ func uploadImageHandler(svc *catalog.Service) http.HandlerFunc {
 		}
 		defer file.Close()
 
-		img, err := svc.UploadImage(r.Context(), id, header.Filename, file, header.Size, header.Header.Get("Content-Type"))
+		img, err := svc.UploadImage(r.Context(), actorFrom(r), id, header.Filename, file, header.Size, header.Header.Get("Content-Type"))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "product not found")
@@ -211,7 +213,7 @@ func deleteImageHandler(svc *catalog.Service) http.HandlerFunc {
 			return
 		}
 
-		if err := svc.DeleteImage(r.Context(), id); err != nil {
+		if err := svc.DeleteImage(r.Context(), actorFrom(r), id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "image not found")
 				return
@@ -231,7 +233,7 @@ func createProductHandler(svc *catalog.Service) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
-		p, err := svc.CreateProduct(r.Context(), in)
+		p, err := svc.CreateProduct(r.Context(), actorFrom(r), in)
 		if err != nil {
 			writeProductWriteError(w, err, "failed to create product")
 			return
@@ -252,7 +254,7 @@ func updateProductHandler(svc *catalog.Service) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
-		p, err := svc.UpdateProduct(r.Context(), id, in)
+		p, err := svc.UpdateProduct(r.Context(), actorFrom(r), id, in)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "product not found")
@@ -272,7 +274,7 @@ func deleteProductHandler(svc *catalog.Service) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid product id")
 			return
 		}
-		if err := svc.DeleteProduct(r.Context(), id); err != nil {
+		if err := svc.DeleteProduct(r.Context(), actorFrom(r), id); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "product not found")
 				return

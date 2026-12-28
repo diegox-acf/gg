@@ -53,6 +53,15 @@ docker/             Dockerfile, otel-collector config
 | `GET` | `/v1/products` | List products (supports `category_id`, `page_size`, `page_token`) |
 | `GET` | `/v1/products/{id}` | Get product by ID |
 | `GET` | `/v1/products/slug/{slug}` | Get product by slug |
+| `GET` | `/v1/products/{id}/images` | List a product's images |
+| `POST` | `/v1/products` | Create a product (admin) |
+| `PUT` / `DELETE` | `/v1/products/{id}` | Update / delete a product (admin) |
+| `POST` | `/v1/products/{id}/images` | Upload an image (admin) |
+| `DELETE` | `/v1/images/{id}` | Delete an image (admin) |
+| `GET` | `/admin/audit` | Audit log, newest first (admin; supports `before`, `limit`, `entity_type` + `entity_id`) |
+
+Admin endpoints require `X-User-Roles` to include `admin`, and writes also require `X-User-Id`,
+which is recorded in the audit log (ADR-022, ADR-024).
 
 Pagination is keyset-based. `next_page_token` in the response is the cursor for
 the next page; pass it as `page_token` in the next request.
