@@ -78,6 +78,7 @@ Run from the repository root:
 | `pnpm build` | Build all apps and packages |
 | `pnpm lint` | Lint all apps and packages |
 | `pnpm check-types` | Type-check all apps and packages |
+| `pnpm test` | Run unit tests (Node 22.18+, no extra tooling) |
 | `pnpm format` | Format all files with Prettier |
 
 Run a specific app only:

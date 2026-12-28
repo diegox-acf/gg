@@ -24,7 +24,7 @@ For DB schema work, also read `gg-docs/09-data-model.md`.
 - Team: solo
 
 ## Current phase
-Phase 5 — extensions. The admin console is in progress; audit logging is what's left.
+Phase 5 — extensions. The admin console is done, audit log included; the rest are optional.
 Phases 0–3 are done and Phase 4 (hardening) is deferred. See `gg-docs/05-roadmap.md`.
 
 ## Stack locked

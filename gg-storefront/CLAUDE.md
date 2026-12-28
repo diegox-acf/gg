@@ -28,6 +28,7 @@ packages/typescript-config/
 | `pnpm build` | Build all packages |
 | `pnpm check-types` | Type-check all packages |
 | `pnpm lint` | Lint all packages |
+| `pnpm test` | Unit tests for pure logic (`*.test.ts`, Node's test runner) |
 | `pnpm dev --filter=storefront` | Storefront only |
 
 ## Stack

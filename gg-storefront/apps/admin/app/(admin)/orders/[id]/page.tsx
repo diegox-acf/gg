@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { fetchOrderHistory } from "@/lib/audit/admin-client";
 import { getOrder, OrderNotFoundError } from "@/lib/orders/admin-client";
 import { formatCents, formatDateTime } from "@/lib/format";
 import { CancelOrderButton } from "@/components/admin/cancel-order-button";
+import { OrderHistory } from "@/components/admin/order-history";
 import { OrderStatusBadge } from "@/components/admin/order-status-badge";
 import { RefundProgress } from "@/components/admin/refund-progress";
 
@@ -16,6 +18,8 @@ export default async function OrderDetailPage({
   const orderId = Number(id);
   if (!Number.isFinite(orderId)) notFound();
 
+  // The history is secondary: the order still shows without it.
+  const historyRequest = fetchOrderHistory(orderId).catch(() => null);
   let order;
   try {
     order = await getOrder(orderId);
@@ -24,6 +28,7 @@ export default async function OrderDetailPage({
     throw err;
   }
 
+  const history = await historyRequest;
   const s = order.shipping;
 
   return (
@@ -122,6 +127,8 @@ export default async function OrderDetailPage({
           </dl>
         </div>
       </div>
+
+      <OrderHistory entries={history} />
     </div>
   );
 }

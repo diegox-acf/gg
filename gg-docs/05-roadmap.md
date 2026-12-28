@@ -11,7 +11,7 @@
 | 2 — Identity and cart | Complete |
 | 3 — The saga | Complete (one tracing gap, noted there) |
 | 4 — Hardening and polish | Deferred (2026-06-24) |
-| 5 — Extensions | In progress: admin console, audit log screens remain |
+| 5 — Extensions | Admin console done (ADR-022 to ADR-024); the other extensions are optional |
 
 CI runs per service on pull requests into `main` and on pushes to `main`.
 
@@ -168,14 +168,14 @@ Reservation is **synchronous REST**, terminal commit/release is **Kafka** — se
 
 Pick from this list based on remaining time and what you want to learn next:
 
-- **Admin dashboard** (Next.js, separate app in monorepo) — **🔄 in progress** (ADR-022).
+- **Admin dashboard** (Next.js, separate app in monorepo) — **✅ done** (ADR-022).
   Milestone 1 (read-only ops console) built: `apps/admin` (port 3002) gated to the
   `admin` role, shared `@gg/auth` package, backend admin read endpoints + `X-User-Roles`
   RBAC (Orders `/admin/orders`+`/stats`, Inventory `/admin/stock`). Dashboard, orders
   list/detail, inventory, and products pages wired to live data.
   Milestone 2 (write operations): restock, product create/edit/delete, and order
   cancellation with Stripe refunds (ADR-023). Audit logging (ADR-024): all three services
-  record admin changes; the console screens that show them remain.
+  record admin changes, shown on the Audit Log page and in each order's history.
 - **Notifications service** (Node.js): real email via SES
 - **Search service** (Go): OpenSearch integration
 - **Separate Payments service** (Java): extract from Orders, practice service decomposition

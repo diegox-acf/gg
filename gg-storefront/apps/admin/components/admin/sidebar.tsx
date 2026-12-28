@@ -8,6 +8,7 @@ import {
   ShoppingCart,
   Boxes,
   Package,
+  ScrollText,
   type LucideIcon,
 } from "lucide-react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
@@ -17,6 +18,7 @@ const NAV: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/orders", label: "Orders", icon: ShoppingCart },
   { href: "/inventory", label: "Inventory", icon: Boxes },
   { href: "/products", label: "Products", icon: Package },
+  { href: "/audit", label: "Audit Log", icon: ScrollText },
 ];
 
 function isActive(pathname: string, href: string): boolean {
