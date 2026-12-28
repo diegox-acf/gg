@@ -1,0 +1,15 @@
+-- Append-only record of admin changes, written in the same transaction as the change (ADR-024).
+CREATE TABLE audit_log (
+    id           BIGSERIAL    PRIMARY KEY,
+    occurred_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    actor_id     VARCHAR(255) NOT NULL,              -- Keycloak user id, or 'system'
+    actor_email  VARCHAR(255),                       -- as it was at the time
+    action       VARCHAR(100) NOT NULL,              -- order.cancel_requested/...
+    entity_type  VARCHAR(50)  NOT NULL,              -- 'order'
+    entity_id    BIGINT       NOT NULL,              -- orders.id
+    entity_label TEXT         NOT NULL,              -- order number
+    details      JSONB        NOT NULL DEFAULT '{}',
+    trace_id     VARCHAR(32)                         -- W3C trace id for correlation
+);
+
+CREATE INDEX idx_audit_log_entity ON audit_log (entity_type, entity_id, id DESC);

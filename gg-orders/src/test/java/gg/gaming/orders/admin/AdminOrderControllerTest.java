@@ -1,13 +1,16 @@
 package gg.gaming.orders.admin;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import gg.gaming.orders.audit.Actor;
 import gg.gaming.orders.common.OrderStatus;
 import gg.gaming.orders.order.OrderNotFoundException;
 import gg.gaming.orders.payment.RefundRejectedException;
@@ -30,6 +33,8 @@ import org.springframework.test.web.servlet.MockMvc;
 @WebMvcTest(AdminOrderController.class)
 class AdminOrderControllerTest {
 
+  private static final Actor ADMIN = new Actor("admin-1", "admin@example.com");
+
   @Autowired private MockMvc mockMvc;
   @MockitoBean private AdminOrderService admin;
   @MockitoBean private CancellationService cancellation;
@@ -39,8 +44,7 @@ class AdminOrderControllerTest {
     // Reason is sent with surrounding whitespace so the controller's .trim() is genuinely
     // exercised: the stub only matches the trimmed value, so an un-trimmed forward would leave
     // the mock unstubbed (returns null) and fail the verify() below.
-    when(cancellation.requestCancellation(7L, "damaged", "admin-1"))
-        .thenReturn(OrderStatus.REFUNDING);
+    when(cancellation.requestCancellation(7L, "damaged", ADMIN)).thenReturn(OrderStatus.REFUNDING);
     when(admin.getOrderSummary(7L))
         .thenReturn(
             new OrderSummaryResponse(
@@ -51,12 +55,13 @@ class AdminOrderControllerTest {
             post("/admin/orders/7/cancel")
                 .header("X-User-Roles", "admin")
                 .header("X-User-Id", "admin-1")
+                .header("X-User-Email", "admin@example.com")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reason\":\"  damaged  \"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("REFUNDING"));
 
-    verify(cancellation).requestCancellation(7L, "damaged", "admin-1");
+    verify(cancellation).requestCancellation(7L, "damaged", ADMIN);
   }
 
   @Test
@@ -68,6 +73,25 @@ class AdminOrderControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reason\":\"damaged\"}"))
         .andExpect(status().isForbidden());
+  }
+
+  @Test
+  void cancellingWithoutSayingWhoReturns400() throws Exception {
+    var request =
+        post("/admin/orders/7/cancel")
+            .header("X-User-Roles", "admin")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"reason\":\"damaged\"}");
+
+    mockMvc
+        .perform(request)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").value("missing required header: X-User-Id"));
+    mockMvc // what the BFF sends for a session without a user id
+        .perform(request.header("X-User-Id", ""))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").value("missing required header: X-User-Id"));
+    verifyNoInteractions(cancellation);
   }
 
   @Test
@@ -84,7 +108,7 @@ class AdminOrderControllerTest {
 
   @Test
   void cancellingANonConfirmedOrderReturns409() throws Exception {
-    when(cancellation.requestCancellation(anyLong(), anyString(), anyString()))
+    when(cancellation.requestCancellation(anyLong(), anyString(), any()))
         .thenThrow(new OrderNotCancellableException(7L, OrderStatus.PAYING));
 
     mockMvc
@@ -99,7 +123,7 @@ class AdminOrderControllerTest {
 
   @Test
   void cancellingAnUnknownOrderReturns404() throws Exception {
-    when(cancellation.requestCancellation(anyLong(), anyString(), anyString()))
+    when(cancellation.requestCancellation(anyLong(), anyString(), any()))
         .thenThrow(new OrderNotFoundException(404L));
 
     mockMvc
@@ -114,7 +138,7 @@ class AdminOrderControllerTest {
 
   @Test
   void aRejectedRefundReturns502() throws Exception {
-    when(cancellation.requestCancellation(anyLong(), anyString(), anyString()))
+    when(cancellation.requestCancellation(anyLong(), anyString(), any()))
         .thenThrow(new RefundRejectedException("stripe createRefund failed: bad request", null));
 
     mockMvc

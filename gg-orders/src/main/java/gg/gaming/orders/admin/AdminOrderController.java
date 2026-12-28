@@ -1,5 +1,6 @@
 package gg.gaming.orders.admin;
 
+import gg.gaming.orders.audit.Actor;
 import gg.gaming.orders.common.OrderStatus;
 import gg.gaming.orders.saga.CancellationService;
 import jakarta.validation.Valid;
@@ -63,13 +64,19 @@ class AdminOrderController {
 
   /**
    * Cancels a CONFIRMED order: refunds the customer in full and returns the stock (ADR-023).
-   * Idempotent — an order already REFUNDING or CANCELLED is returned unchanged.
+   * Idempotent — an order already REFUNDING or CANCELLED is returned unchanged. Rejected without an
+   * {@code X-User-Id}: a cancellation nobody can be named for must not happen (ADR-024).
    */
   @PostMapping("/{id}/cancel")
   OrderSummaryResponse cancel(
       @PathVariable long id,
       @Valid @RequestBody CancelOrderRequest request,
-      @RequestHeader(value = "X-User-Id", required = false) String actor) {
+      @RequestHeader("X-User-Id") String userId,
+      @RequestHeader(value = "X-User-Email", required = false) String email) {
+    if (userId.isBlank()) {
+      throw new InvalidAdminQueryException("missing required header: X-User-Id");
+    }
+    Actor actor = new Actor(userId.trim(), email == null || email.isBlank() ? null : email.trim());
     cancellation.requestCancellation(id, request.reason().trim(), actor);
     return admin.getOrderSummary(id);
   }

@@ -2,8 +2,8 @@ package gg.gaming.orders.payment;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -82,7 +82,7 @@ class PaymentWebhookServiceTest {
 
     service.handle(payload, validSignature(payload));
 
-    verify(cancellation).confirmRefund(99L);
+    verify(cancellation).confirmRefund(eq(99L), startsWith("re_"));
     verify(events).save(any()); // process-then-record: the audit row is written too
   }
 
@@ -127,18 +127,21 @@ class PaymentWebhookServiceTest {
 
     service.handle(payload, validSignature(payload));
 
-    verify(cancellation).confirmRefund(99L);
+    verify(cancellation).confirmRefund(eq(99L), startsWith("re_"));
     verify(events).save(any());
   }
 
   @Test
   void aRefundFailedEventFailsTheRefund() {
     givenOrder(99L, "pi_abc");
-    String payload = refundPayload("evt_5", "refund.failed", "pi_abc", "failed", "{}");
+    String payload =
+        refundPayload("evt_5", "refund.failed", "pi_abc", "failed", "{}")
+            .replace(
+                "\"receipt_number\": null", "\"failure_reason\": \"expired_or_canceled_card\"");
 
     service.handle(payload, validSignature(payload));
 
-    verify(cancellation).failRefund(eq(99L), anyString());
+    verify(cancellation).failRefund(99L, "refund_failed:expired_or_canceled_card");
   }
 
   @Test
@@ -155,7 +158,7 @@ class PaymentWebhookServiceTest {
     verifyNoInteractions(cancellation); // attempt 1's failure must not undo attempt 2
 
     service.handle(current, validSignature(current));
-    verify(cancellation).confirmRefund(99L);
+    verify(cancellation).confirmRefund(eq(99L), startsWith("re_"));
   }
 
   @Test
@@ -165,7 +168,7 @@ class PaymentWebhookServiceTest {
 
     service.handle(payload, validSignature(payload));
 
-    verify(cancellation).failRefund(eq(99L), anyString());
+    verify(cancellation).failRefund(99L, "refund_failed");
   }
 
   @Test

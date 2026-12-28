@@ -32,14 +32,19 @@ func (s *Service) ListStock(ctx context.Context, filter StockListFilter) (*Stock
 }
 
 // Restock adds quantity (> 0) to a product's available stock (admin operation).
-func (s *Service) Restock(ctx context.Context, productID int64, quantity int) (*Stock, error) {
+func (s *Service) Restock(ctx context.Context, actor Actor, productID int64, quantity int) (*Stock, error) {
 	if productID <= 0 {
 		return nil, fmt.Errorf("%w: product_id must be positive", ErrInvalidRequest)
 	}
 	if quantity <= 0 {
 		return nil, fmt.Errorf("%w: quantity must be positive", ErrInvalidRequest)
 	}
-	return s.repo.Restock(ctx, productID, quantity)
+	return s.repo.Restock(ctx, actor, productID, quantity)
+}
+
+// ListAudit returns a page of the audit log, newest first (admin).
+func (s *Service) ListAudit(ctx context.Context, filter AuditFilter) (*AuditPage, error) {
+	return s.repo.ListAudit(ctx, filter)
 }
 
 // Reserve validates the request and delegates the atomic reservation to the repo.

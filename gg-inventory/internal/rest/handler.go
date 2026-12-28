@@ -40,7 +40,8 @@ func NewRouter(logger *slog.Logger, svc *inventory.Service) *chi.Mux {
 	r.Route("/admin", func(r chi.Router) {
 		r.Use(RequireAdmin)
 		r.Get("/stock", listStockHandler(svc))
-		r.Post("/stock/{product_id}/restock", restockHandler(svc))
+		r.With(RequireActor).Post("/stock/{product_id}/restock", restockHandler(svc))
+		r.Get("/audit", listAuditHandler(svc))
 	})
 
 	return r
@@ -177,7 +178,7 @@ func restockHandler(svc *inventory.Service) http.HandlerFunc {
 			return
 		}
 
-		stock, err := svc.Restock(r.Context(), productID, req.Quantity)
+		stock, err := svc.Restock(r.Context(), actorFrom(r), productID, req.Quantity)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "no stock record for product")

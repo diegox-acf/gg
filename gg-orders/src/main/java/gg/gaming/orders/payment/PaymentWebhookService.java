@@ -155,8 +155,9 @@ public class PaymentWebhookService {
 
     String status = refund.path("status").asText("");
     switch (status) {
-      case "succeeded" -> cancellation.confirmRefund(orderId);
-      case "failed", "canceled" -> cancellation.failRefund(orderId, "refund_" + status);
+      case "succeeded" -> cancellation.confirmRefund(orderId, refund.path("id").asText(null));
+      case "failed", "canceled" ->
+          cancellation.failRefund(orderId, refundFailureReason(status, refund));
       default -> {
         log.info("refund webhook {} status={} — no transition", event.getId(), status);
         return; // don't record: a later terminal update carries a different event id anyway
@@ -198,6 +199,11 @@ public class PaymentWebhookService {
               + ") has no order_id");
     }
     return orderId.asLong();
+  }
+
+  private static String refundFailureReason(String status, JsonNode refund) {
+    String cause = refund.path("failure_reason").asText("");
+    return cause.isEmpty() ? "refund_" + status : "refund_" + status + ":" + cause;
   }
 
   private static String declineReason(JsonNode intent) {

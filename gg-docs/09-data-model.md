@@ -59,6 +59,41 @@ CREATE INDEX idx_products_sku         ON products (sku);
 - `specs` is free-form JSONB, varying per category (GPUs have VRAM/cores, keyboards have switch type, etc.).
 - No `status (DRAFT/ACTIVE/DISCONTINUED)` column in MVP — product lifecycle management is Phase 2.
 
+### `audit_log`
+
+Append-only record of admin changes (ADR-024). Inventory and Orders have the same table.
+
+```sql
+CREATE TABLE audit_log (
+    id           BIGSERIAL    PRIMARY KEY,
+    occurred_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    actor_id     VARCHAR(255) NOT NULL,       -- Keycloak user id, or 'system'
+    actor_email  VARCHAR(255),                -- as it was at the time
+    action       VARCHAR(100) NOT NULL,
+    entity_type  VARCHAR(50)  NOT NULL,       -- 'product' | 'stock' | 'order'
+    entity_id    BIGINT       NOT NULL,       -- no foreign key: the record outlives the entity
+    entity_label TEXT         NOT NULL,       -- readable after the entity is deleted
+    details      JSONB        NOT NULL DEFAULT '{}',
+    trace_id     VARCHAR(32)
+);
+
+CREATE INDEX idx_audit_log_entity ON audit_log (entity_type, entity_id, id DESC);
+```
+
+| Service | `action` | `details` |
+|---|---|---|
+| Catalog | `product.created`, `product.deleted` | `product`: every editable field |
+| Catalog | `product.updated` | `changes`: `{field: {old, new}}`, changed fields only |
+| Catalog | `image.uploaded`, `image.deleted` | `image_id`, `image_key` (filed under the product) |
+| Inventory | `stock.restocked` | `quantity`, resulting `available` |
+| Orders | `order.cancel_requested` | `reason`, `amount_cents`, `currency`, `attempt` |
+| Orders | `order.cancelled` | `refund_id` |
+| Orders | `order.refund_failed` | `reason` (with Stripe's code if it gave one), `attempt` |
+
+**Notes:**
+- Written in the same transaction as the change it describes.
+- `entity_id` is the product id for `stock`, whose label is `Product <id>`: Inventory doesn't know product names.
+
 ---
 
 ## `gg_orders` — Orders service
@@ -170,6 +205,10 @@ CREATE INDEX idx_payment_events_order ON payment_events (order_id);
 - `stripe_event_id` UNIQUE enforces webhook idempotency at the DB level — duplicate deliveries are no-ops.
 - No `updated_at` — append-only table.
 
+### `audit_log`
+
+Same structure as Catalog's (ADR-024). Holds cancellation requests and refund outcomes.
+
 ### `idempotency_keys`
 
 ```sql
@@ -271,6 +310,10 @@ CREATE TABLE outbox (
 
 CREATE INDEX idx_outbox_pending ON outbox (created_at) WHERE published_at IS NULL;
 ```
+
+### `audit_log`
+
+Same structure as Catalog's (ADR-024). Holds restocks.
 
 ---
 

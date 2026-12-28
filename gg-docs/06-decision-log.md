@@ -937,3 +937,50 @@ stock (or the reverse).
   the same key and may drop the key after 24h.
 - **Reuse the admin restock endpoint to return stock:** Rejected. It conflates an operator
   adding stock with saga compensation, and has no per-reservation idempotency.
+
+## ADR-024: Admin audit log — one append-only table per service, written with the change
+
+**Status:** Accepted
+**Date:** 2026-12-28
+
+**Context:**
+Admins can edit products, restock and refund orders (ADR-022, ADR-023), and almost none of it
+was recorded. Orders kept who cancelled an order and why, but erased both when the refund
+failed. The console needs to answer "who changed this, when, and from what?".
+
+**Decision:**
+**Catalog, Inventory and Orders each own an `audit_log` table and write to it in the same
+transaction as the change.** The admin app reads all three and merges them.
+
+- **What is recorded:** every admin change that succeeds, plus the outcome of each refund with
+  the actor `system`. Product edits store only the changed fields, old and new. Requests that
+  change nothing or are refused leave no record.
+- **Who:** the BFF forwards `X-User-Id`, as before, and now `X-User-Email`, because a Keycloak id
+  means nothing to a reader. An admin write without an id is refused with 400.
+- **Records outlive what they describe.** They hold the entity's name and the admin's email as
+  they were, with no foreign key.
+- **Reading:** `GET /admin/audit` in each service, admin only, newest first, paged by a
+  `before=<id>` cursor. `entity_type` with `entity_id` returns one entity's history.
+- **Every cancellation step in Orders now locks the order row.** Only `confirmRefund` did.
+  Without it, two overlapping cancels both recorded a request, and saving the refund id could
+  overwrite a cancellation its webhook had just committed.
+- **Catalog's image upload and delete now require the admin role.** They had been left outside
+  the guard.
+
+**Consequences:**
+- A change cannot exist without its record, or the reverse. If the record can't be written, the
+  change fails.
+- There is no single place to query. The console merges three pages, and one service being down
+  hides that service's entries.
+- The log is as trustworthy as the headers: ADR-022's limitation (a caller on the compose network
+  can forge them) applies to the actor as well.
+- Nothing updates or deletes entries, but nothing in the database prevents it either.
+- Admin emails are kept indefinitely. A retention rule would be needed before real use.
+
+**Alternatives considered:**
+- **A central audit service fed by Kafka:** Rejected for now. It needs a new service and
+  database, plus an outbox and a producer in Catalog, and entries would lag behind the change.
+  These tables would be its source if it is ever wanted.
+- **Recording in the BFF:** Rejected. It would record what was asked for, not what was committed,
+  and would miss refund outcomes, which reach Orders through webhooks.
+- **Database triggers:** Rejected. They see rows, not the admin or the reason.
