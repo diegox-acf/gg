@@ -14,7 +14,7 @@ This is the frontend monorepo for GG Gaming, built with [Turborepo](https://turb
 | Language | [TypeScript](https://www.typescriptlang.org) (strict mode) |
 | Styling | [Tailwind CSS](https://tailwindcss.com) |
 | Components | [shadcn/ui](https://ui.shadcn.com) (Radix primitives) |
-| Fonts | Orbitron + Roboto (Google Fonts via `next/font`) |
+| Fonts | Orbitron + Roboto (files in `packages/ui/src/fonts`, loaded with `next/font/local`) |
 | Monorepo | [Turborepo](https://turborepo.dev) |
 | Package manager | [pnpm](https://pnpm.io) |
 | Auth | [Auth.js v5](https://authjs.dev) (OIDC — Keycloak / Cognito) |
