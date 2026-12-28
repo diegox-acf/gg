@@ -18,6 +18,7 @@ This folder contains the planning, architecture, and decision documentation for 
 | 07 | [Design brief](./07-design-brief.md) | Storefront screens, user flows, and product context for UI design |
 | 08 | [Design system](./08-design-system.md) | Canonical tokens: colors, typography, spacing, components, motion |
 | 09 | [Data model](./09-data-model.md) | Full DB schema for gg_catalog, gg_orders, gg_inventory — MVP sealed |
+| 10 | [Test cards](./10-test-cards.md) | Stripe test cards for checkout and refunds, and what the app does with each |
 
 ## How to use these docs
 
