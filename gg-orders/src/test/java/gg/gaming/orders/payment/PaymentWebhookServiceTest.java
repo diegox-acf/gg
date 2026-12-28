@@ -2,8 +2,10 @@ package gg.gaming.orders.payment;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,6 +34,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 class PaymentWebhookServiceTest {
 
   private static final String SECRET = "whsec_test_secret";
+
+  private static final String DECLINED =
+      """
+      {"id": "evt_d", "object": "event", "type": "payment_intent.payment_failed", "data": {"object":
+        {"id": "pi_abc", "object": "payment_intent", "status": "requires_payment_method",
+         "metadata": {"order_id": "99"}, "last_payment_error": {"code": "card_declined"}}}}
+      """;
 
   private PaymentEventRepository events;
   private SagaOrchestrator saga;
@@ -73,6 +82,26 @@ class PaymentWebhookServiceTest {
     service.handle(payload, validSignature(payload));
 
     verifyNoInteractions(saga, events, cancellation);
+  }
+
+  @Test
+  void aDeclineFailsTheOrderAndNamesThePaymentToClose() {
+    service.handle(DECLINED, validSignature(DECLINED));
+
+    verify(saga).failPayment(99L, "pi_abc", "payment_failed:card_declined");
+    verify(events).save(any());
+  }
+
+  @Test
+  void aDeclineThatCouldNotBeSettledIsNotRecorded_soItsRedeliveryIsProcessed() {
+    doThrow(new PaymentGatewayException("stripe down", null))
+        .when(saga)
+        .failPayment(anyLong(), any(), any());
+
+    assertThatThrownBy(() -> service.handle(DECLINED, validSignature(DECLINED)))
+        .isInstanceOf(PaymentGatewayException.class);
+
+    verify(events, never()).save(any());
   }
 
   @Test

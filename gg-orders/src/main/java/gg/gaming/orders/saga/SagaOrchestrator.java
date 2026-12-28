@@ -165,12 +165,31 @@ public class SagaOrchestrator {
   }
 
   /**
-   * Webhook entry point for a failed payment ({@code payment_intent.payment_failed}). Idempotent: a
-   * no-op if the order is already terminal. Inventory releases the reservation off OrderFailed.
+   * Webhook entry point for a declined payment ({@code payment_intent.payment_failed}). Idempotent:
+   * a no-op if the checkout is already settled. Inventory releases the reservation off OrderFailed.
+   *
+   * <p>After a decline Stripe still accepts another card on the same PaymentIntent, so it is closed
+   * <em>before</em> the order fails (ADR-027): a FAILED order can never be charged. If another card
+   * got there first, the order is paid and is confirmed instead. A {@link PaymentGatewayException}
+   * leaves the order in PAYING and reaches Stripe as a 500, so it delivers the webhook again.
    */
-  public void failPayment(long orderId, String reason) {
-    log.info("order {} FAILED — {}", orderId, reason);
-    finishFailed(orderId, reason);
+  public void failPayment(long orderId, String paymentIntentId, String reason) {
+    if (checkoutSettled(currentStatus(orderId))) {
+      return;
+    }
+    String status = payments.cancelPayment(paymentIntentId);
+    switch (status) {
+      case "canceled" -> {
+        log.info("order {} FAILED — {}", orderId, reason);
+        finishFailed(orderId, reason);
+      }
+      case "succeeded" -> {
+        log.info("order {} was paid with another card after a decline ({})", orderId, reason);
+        confirmPayment(orderId);
+      }
+      // Another card is going through. Its own webhook, or the recovery worker, settles the order.
+      default -> log.info("order {} declined, but its payment is now '{}'", orderId, status);
+    }
   }
 
   /**
@@ -209,7 +228,7 @@ public class SagaOrchestrator {
     switch (status) {
       case "succeeded" -> confirmPayment(orderId);
       // Explicitly cancelled — nothing more will arrive, so fail it.
-      case "canceled" -> failPayment(orderId, "payment_canceled");
+      case "canceled" -> finishFailed(orderId, "payment_canceled");
       // Anything else (requires_payment_method, requires_action, processing) is the customer still
       // confirming the card in the browser (ADR-021): leave it in PAYING. A *decline* is reported
       // by
@@ -241,11 +260,14 @@ public class SagaOrchestrator {
   private void finishConfirmed(long orderId) {
     tx.executeWithoutResult(
         status -> {
-          Order order = managed(orderId);
+          Order order = lockedForUpdate(orderId);
+          if (order.getStatus() == FAILED) {
+            // Not reachable through a decline, which closes the payment first (ADR-027).
+            log.error(
+                "order {} is FAILED but its payment succeeded — refund it in Stripe", orderId);
+            return;
+          }
           if (checkoutSettled(order.getStatus())) {
-            if (order.getStatus() != CONFIRMED) {
-              log.warn("order {} already {} — ignoring late confirm", orderId, order.getStatus());
-            }
             return;
           }
           guard(orderId, order.getStatus(), CONFIRMED);
@@ -258,7 +280,7 @@ public class SagaOrchestrator {
   private void finishFailed(long orderId, String reason) {
     tx.executeWithoutResult(
         status -> {
-          Order order = managed(orderId);
+          Order order = lockedForUpdate(orderId);
           if (checkoutSettled(order.getStatus())) {
             return;
           }
@@ -315,6 +337,13 @@ public class SagaOrchestrator {
   private Order managed(long orderId) {
     return orders
         .findById(orderId)
+        .orElseThrow(() -> new IllegalStateException("order not found: " + orderId));
+  }
+
+  /** For the terminal transitions: two webhooks can try to finish the same order at once. */
+  private Order lockedForUpdate(long orderId) {
+    return orders
+        .findByIdForUpdate(orderId)
         .orElseThrow(() -> new IllegalStateException("order not found: " + orderId));
   }
 

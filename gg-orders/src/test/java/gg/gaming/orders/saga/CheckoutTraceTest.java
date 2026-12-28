@@ -85,7 +85,9 @@ class CheckoutTraceTest {
   void aDeclineFromTheWebhookJoinsTheCheckoutTrace() {
     Traced<Long> checkout = checkout();
 
-    inNewTrace("webhook", () -> saga.failPayment(checkout.result(), "payment_failed"));
+    when(payments.cancelPayment(anyString())).thenReturn("canceled");
+
+    inNewTrace("webhook", () -> saga.failPayment(checkout.result(), "pi_1", "payment_failed"));
 
     assertThat(event(checkout.result(), "OrderFailed").getTraceId()).isEqualTo(checkout.traceId());
   }

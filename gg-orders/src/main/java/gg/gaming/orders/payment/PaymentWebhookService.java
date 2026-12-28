@@ -105,7 +105,7 @@ public class PaymentWebhookService {
     if (EVENT_SUCCEEDED.equals(type)) {
       saga.confirmPayment(orderId);
     } else {
-      saga.failPayment(orderId, declineReason(intent));
+      saga.failPayment(orderId, intent.path("id").asText(), declineReason(intent));
     }
 
     record(orderId, event, payload);

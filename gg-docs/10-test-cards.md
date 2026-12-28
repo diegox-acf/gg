@@ -64,6 +64,9 @@ The order ends as `FAILED`, Inventory releases the stock, and the Store dashboar
 | `4000 0000 0000 0127` | Incorrect CVC | `payment_failed:incorrect_cvc` |
 | `4000 0000 0000 0119` | Processing error | `payment_failed:processing_error` |
 
+After a decline the form is replaced by **Try Another Card**, which starts a new order. The declined
+payment is closed at Stripe, so it can't be charged later (ADR-027).
+
 The first three look the same because only Stripe's error code is saved, not its more detailed
 decline code.
 
@@ -85,12 +88,8 @@ Buy with one of these cards, then use **Cancel & Refund** on the order in the ad
 
 ## Known gaps
 
-Found by reading the code while writing this page. Neither has been reproduced yet.
+Found by reading the code while writing this page. Not reproduced yet.
 
-1. **Paying again after a decline can charge for a failed order.** The decline marks the order
-   `FAILED` and releases its stock, but the payment form stays open and Stripe still accepts another
-   card. If the second one works, Stripe takes the money and Orders ignores the confirmation
-   (`SagaOrchestrator.finishConfirmed`). To retry safely, start a new checkout.
-2. **A refund that fails after succeeding goes unnoticed.** The order is already `CANCELLED`, so
-   `CancellationService.failRefund` ignores the failure. The customer has no refund, and neither the
-   order nor the audit log says so.
+- **A refund that fails after succeeding goes unnoticed.** The order is already `CANCELLED`, so
+  `CancellationService.failRefund` ignores the failure. The customer has no refund, and neither the
+  order nor the audit log says so.

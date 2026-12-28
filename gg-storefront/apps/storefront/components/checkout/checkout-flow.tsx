@@ -109,24 +109,30 @@ export function CheckoutFlow() {
     return Object.keys(e).length === 0;
   }
 
-  // Review → Payment: create the order + PaymentIntent, then advance once we have a client_secret.
-  async function continueToPayment() {
+  // Creates the order + PaymentIntent. False (with the reason on screen) if it couldn't.
+  async function startOrder(): Promise<boolean> {
     setCreating(true);
     setOrderError(null);
     const result = await placeOrder(shipping);
     setCreating(false);
     if (!result.ok) {
       setOrderError(result.error);
-      return;
+      return false;
     }
     setPendingOrder(result);
-    next();
+    return true;
+  }
+
+  // Review → Payment: advance once we have a client_secret.
+  async function continueToPayment() {
+    if (await startOrder()) next();
   }
 
   // Leaving payment abandons the created order (its reservation is swept after TTL, D3); the next
   // forward pass creates a fresh one.
   function backFromPayment() {
     setPendingOrder(null);
+    setOrderError(null);
     back();
   }
 
@@ -318,7 +324,13 @@ export function CheckoutFlow() {
             <Stepper.Panel index={2}>
               <SectionLabel>Payment</SectionLabel>
               {pendingOrder ? (
-                <StripePaymentStep order={pendingOrder} onBack={backFromPayment} />
+                <StripePaymentStep
+                  order={pendingOrder}
+                  onBack={backFromPayment}
+                  onRetry={startOrder}
+                  retrying={creating}
+                  retryError={orderError}
+                />
               ) : (
                 <p className="font-body text-[13px] text-fg-2">Preparing payment…</p>
               )}
