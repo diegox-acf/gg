@@ -1,0 +1,1 @@
+url = "postgres://postgres:postgres@postgres-catalog:5432/gg_catalog?sslmode=disable"
