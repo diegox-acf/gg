@@ -67,6 +67,10 @@ public class Order {
   @Column(name = "refund_id")
   private String refundId;
 
+  /** Why the refund failed after the order was CANCELLED (ADR-028); null if it did not. */
+  @Column(name = "refund_failure")
+  private String refundFailure;
+
   /**
    * Count of refund attempts submitted to Stripe for this order (ADR-023). Incremented once per
    * deliberately-started attempt (the CONFIRMED → REFUNDING transition in {@code
@@ -210,6 +214,14 @@ public class Order {
 
   public String getRefundId() {
     return refundId;
+  }
+
+  public String getRefundFailure() {
+    return refundFailure;
+  }
+
+  public void setRefundFailure(String refundFailure) {
+    this.refundFailure = refundFailure;
   }
 
   public int getRefundAttempts() {

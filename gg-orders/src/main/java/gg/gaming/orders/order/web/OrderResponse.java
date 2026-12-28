@@ -18,7 +18,8 @@ public record OrderResponse(
     String currency,
     List<LineItem> items,
     Shipping shipping,
-    Instant createdAt) {
+    Instant createdAt,
+    String refundFailure) {
 
   public record LineItem(
       long productId,
@@ -60,7 +61,8 @@ public record OrderResponse(
         order.getCurrency(),
         items,
         shipping,
-        order.getCreatedAt());
+        order.getCreatedAt(),
+        order.getRefundFailure());
   }
 
   private static LineItem toLineItem(OrderLineItem li) {

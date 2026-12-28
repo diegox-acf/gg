@@ -11,7 +11,8 @@ public record OrderSummaryResponse(
     String status,
     long totalCents,
     String currency,
-    Instant createdAt) {
+    Instant createdAt,
+    String refundFailure) {
 
   public static OrderSummaryResponse from(Order order) {
     return new OrderSummaryResponse(
@@ -21,6 +22,7 @@ public record OrderSummaryResponse(
         order.getStatus().name(),
         order.getTotalCents(),
         order.getCurrency(),
-        order.getCreatedAt());
+        order.getCreatedAt(),
+        order.getRefundFailure());
   }
 }

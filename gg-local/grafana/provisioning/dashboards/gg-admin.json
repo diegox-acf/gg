@@ -56,7 +56,7 @@
       "id": 2,
       "type": "stat",
       "title": "Orders refunded",
-      "description": "Cancelled in the time range with the refund completed.",
+      "description": "Cancelled in the time range, and the customer got the money back.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "orders-db"
@@ -71,7 +71,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT count(*) FROM orders WHERE status='CANCELLED' AND $__timeFilter(cancelled_at)"
+          "rawSql": "SELECT count(*) FROM orders WHERE status='CANCELLED' AND $__timeFilter(cancelled_at) AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity_type='order' AND a.entity_id=orders.id AND a.details->>'after_cancellation'='true')"
         }
       ],
       "fieldConfig": {
@@ -124,7 +124,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT coalesce(sum(total_cents),0)/100.0 FROM orders WHERE status='CANCELLED' AND $__timeFilter(cancelled_at)"
+          "rawSql": "SELECT coalesce(sum(total_cents),0)/100.0 FROM orders WHERE status='CANCELLED' AND $__timeFilter(cancelled_at) AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity_type='order' AND a.entity_id=orders.id AND a.details->>'after_cancellation'='true')"
         }
       ],
       "fieldConfig": {
@@ -229,7 +229,7 @@
       "id": 5,
       "type": "stat",
       "title": "Refunds failed",
-      "description": "Attempts Stripe refused or could not complete. The order goes back to confirmed, so someone has to try again.",
+      "description": "Attempts Stripe refused or could not complete. A confirmed order can be refunded again. A cancelled one means the customer has to be paid back another way.",
       "datasource": {
         "type": "grafana-postgresql-datasource",
         "uid": "orders-db"
@@ -479,7 +479,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT r.occurred_at AS \"Requested\", r.entity_label AS \"Order\", coalesce(r.actor_email,r.actor_id) AS \"Admin\", r.details->>'reason' AS \"Reason\", (r.details->>'amount_cents')::bigint/100.0 AS \"Amount\", CASE e.action WHEN 'order.cancelled' THEN 'Refunded' WHEN 'order.refund_failed' THEN 'Failed' ELSE 'In progress' END AS \"Outcome\", CASE WHEN e.action='order.refund_failed' THEN replace(e.details->>'reason','_',' ') END AS \"Why it failed\", extract(epoch FROM e.occurred_at-r.occurred_at) AS \"Took\", r.trace_id AS \"Trace\" FROM audit_log r LEFT JOIN LATERAL (SELECT action,details,occurred_at FROM audit_log x WHERE x.entity_type='order' AND x.entity_id=r.entity_id AND x.id>r.id AND x.action IN ('order.cancelled','order.refund_failed') ORDER BY x.id LIMIT 1) e ON true WHERE r.action='order.cancel_requested' AND $__timeFilter(r.occurred_at) ORDER BY r.id DESC LIMIT 100"
+          "rawSql": "SELECT r.occurred_at AS \"Requested\", r.entity_label AS \"Order\", coalesce(r.actor_email,r.actor_id) AS \"Admin\", r.details->>'reason' AS \"Reason\", (r.details->>'amount_cents')::bigint/100.0 AS \"Amount\", CASE e.action WHEN 'order.cancelled' THEN 'Refunded' WHEN 'order.refund_failed' THEN 'Failed' ELSE 'In progress' END AS \"Outcome\", CASE WHEN e.action='order.refund_failed' THEN coalesce(nullif(replace(regexp_replace(e.details->>'reason','^refund_(failed|canceled|rejected):?',''),'_',' '),''),'no reason given') END AS \"Why it failed\", extract(epoch FROM e.occurred_at-r.occurred_at) AS \"Took\", r.trace_id AS \"Trace\" FROM audit_log r LEFT JOIN LATERAL (SELECT action,details,occurred_at FROM audit_log x WHERE x.entity_type='order' AND x.entity_id=r.entity_id AND x.id>r.id AND x.action IN ('order.cancelled','order.refund_failed') AND NOT EXISTS (SELECT 1 FROM audit_log n WHERE n.entity_type='order' AND n.entity_id=r.entity_id AND n.action='order.cancel_requested' AND n.id>r.id AND n.id<x.id) ORDER BY (x.action='order.refund_failed') DESC, x.id LIMIT 1) e ON true WHERE r.action='order.cancel_requested' AND $__timeFilter(r.occurred_at) ORDER BY r.id DESC LIMIT 100"
         }
       ],
       "fieldConfig": {

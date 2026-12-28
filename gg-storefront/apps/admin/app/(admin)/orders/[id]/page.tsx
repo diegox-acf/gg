@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { fetchOrderHistory } from "@/lib/audit/admin-client";
+import { describeRefundFailure } from "@/lib/audit/describe";
 import { getOrder, OrderNotFoundError } from "@/lib/orders/admin-client";
 import { formatCents, formatDateTime } from "@/lib/format";
 import { CancelOrderButton } from "@/components/admin/cancel-order-button";
@@ -42,7 +43,7 @@ export default async function OrderDetailPage({
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-mono text-[22px] font-bold text-fg-1">{order.order_number}</h1>
-        <OrderStatusBadge status={order.status} />
+        <OrderStatusBadge status={order.status} refundFailure={order.refund_failure} />
       </div>
       <p className="mt-1 font-body text-[12px] text-fg-3">
         Placed {formatDateTime(order.created_at)} · {order.user_id}
@@ -57,6 +58,22 @@ export default async function OrderDetailPage({
         </div>
       )}
       {order.status === "REFUNDING" && <RefundProgress orderId={order.id} />}
+      {order.refund_failure && (
+        <div
+          role="alert"
+          className="mt-4 border border-danger/40 bg-danger-muted px-5 py-4 font-body text-[13px] leading-relaxed text-fg-1 clip-cyber-sm"
+        >
+          <p className="font-bold">
+            The customer is still owed{" "}
+            <span className="font-mono">{formatCents(order.total_cents, order.currency)}</span>.
+          </p>
+          <p className="mt-1 text-fg-2">
+            The refund failed after the order was cancelled, and Stripe put the money back in your
+            Stripe balance. Pay the customer another way, such as a bank transfer. Reason:{" "}
+            {describeRefundFailure(order.refund_failure)}.
+          </p>
+        </div>
+      )}
 
       <div className="mt-6 overflow-hidden border border-border bg-surface clip-cyber">
         <table className="w-full text-left">

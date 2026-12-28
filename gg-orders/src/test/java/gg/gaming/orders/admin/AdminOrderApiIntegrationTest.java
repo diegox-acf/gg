@@ -75,6 +75,21 @@ class AdminOrderApiIntegrationTest {
   }
 
   @Test
+  void aCancelledOrderSaysWhyItsRefundFailed() throws Exception {
+    Order order = new Order("GMR-2026-00099", "user-x", "key-refund-failure", "USD");
+    order.setShippingAddress("Jane", "1 Main St", null, "LA", "CA", "90001", "US");
+    order.setAmounts(1_000, 0, 0);
+    order.setStatus(OrderStatus.CANCELLED);
+    order.setRefundFailure("refund_failed:expired_or_canceled_card");
+    long id = orders.save(order).getId();
+
+    mvc.perform(get("/admin/orders").param("status", "cancelled").header(ROLES, "admin"))
+        .andExpect(jsonPath("$.items[0].refund_failure").value(order.getRefundFailure()));
+    mvc.perform(get("/orders/" + id))
+        .andExpect(jsonPath("$.refund_failure").value(order.getRefundFailure()));
+  }
+
+  @Test
   void invalidStatusIsBadRequest() throws Exception {
     mvc.perform(get("/admin/orders").param("status", "bogus").header(ROLES, "admin"))
         .andExpect(status().isBadRequest());
