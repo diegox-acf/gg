@@ -1,75 +1,57 @@
-# GG Gaming — Gaming E-commerce Platform
+# GG Gaming
 
-Brand: **GG Gaming** | Domain: **gaming.gg**
-Learning project built to production standards. Gaming hardware e-commerce
-(GPUs, CPUs, peripherals) as a vehicle for distributed systems mastery.
+Gaming hardware e-commerce (GPUs, CPUs, peripherals), built solo as a learning project to
+production standards. Learning priorities, in order: service communication (events, saga),
+observability, containers, frontend, payments, security.
 
-## Read first
-Before doing anything, read `gg-docs/` in order (00 through 06). The decision
-log (`gg-docs/06-decision-log.md`) captures what was decided and what was
-rejected — don't relitigate accepted ADRs without writing a superseding one.
-For DB schema work, also read `gg-docs/09-data-model.md`.
+Go (`gg-catalog`, `gg-inventory`), Java/Spring (`gg-orders`), Next.js (`gg-storefront`: store and
+admin console), Postgres, Redis, Kafka, Stripe test mode, OpenTelemetry + Grafana.
+Each service has its own `CLAUDE.md`, loaded when you work there.
 
-## Learning priorities (ranked, load-bearing)
-1. Microservices communication (events, saga)
-2. Observability (tracing, metrics, logs)
-3. Docker Compose & container orchestration
-4. Frontend architecture & UX
-5. Payments & transactional integrity
-6. Security
+## Read what the task needs
+| Before you… | Read |
+|---|---|
+| make a design decision, or change how services talk | the matching ADR in `gg-docs/06-decision-log.md` (long: search its `## ADR-` headings) and `gg-docs/03-architecture.md` |
+| touch a database schema | `gg-docs/09-data-model.md`, and update it with the change |
+| add a feature | `gg-docs/05-roadmap.md` for status, `gg-docs/00-vision-and-scope.md` for non-goals |
+| write any UI | the `gg-gaming-design` skill |
+| test payments | `gg-docs/10-test-cards.md` |
 
-## Resolved decisions
-- Event backbone: Kafka (see ADR-014)
-- Infrastructure: docker-compose only, local/dev forever (see ADR-013)
-- Team: solo
+## Rules that must not break
+- Accepted ADRs are immutable. Push back on requests that contradict one; to change it, write a new
+  ADR that supersedes it. Non-trivial decisions get an ADR.
+- Private databases: services share data by REST or Kafka, never SQL or foreign keys. The one
+  exception is Grafana's read-only role (ADR-026).
+- Every event goes through the outbox, in the same transaction as the change it describes (ADR-006).
+- Every mutating operation is idempotent.
+- Money is integer cents, never floating point.
+- Never edit a migration that is on `main`: add a new one. A hook enforces this for Edit and Write.
+- Docker Compose is the only infrastructure (ADR-013).
 
-## Current phase
-Phase 5 — extensions. The admin console is done, audit log included; the rest are optional.
-Phases 0–3 are done and Phase 4 (hardening) is deferred. See `gg-docs/05-roadmap.md`.
+## Commands
+Run from the repo root in bash.
 
-## Stack locked
-Go (Catalog, Inventory), Java/Spring (Orders), Next.js 16 + TS + Tailwind +
-shadcn (storefront, admin), docker-compose, OTel + Grafana stack,
-Postgres, Redis, Kafka, Stripe test mode.
+| Task | Command |
+|---|---|
+| Start the full stack, rebuilding | `make up` |
+| Stop it and keep the data | `make down` |
+| Check Catalog or Inventory | `cd gg-catalog && go build ./... && go test ./...` |
+| Check Orders | `cd gg-orders && ./gradlew spotlessApply && ./gradlew check` |
+| Check the frontend | `cd gg-storefront && pnpm lint && pnpm check-types && pnpm test && pnpm build` |
 
-## Monorepo structure
-Everything lives in this single repo. Each service is a top-level directory:
-```
-gg/
-├── gg-catalog/      # Go catalog service
-├── gg-inventory/    # Go inventory service
-├── gg-orders/       # Java orders service
-├── gg-storefront/   # Next.js BFF + storefront
-├── gg-docs/         # Architecture docs and ADRs
-├── Makefile         # Root targets: catalog-build, infra-up, etc.
-└── .github/workflows/  # Per-service CI workflows + release tagging
-```
+- `make infra-down` **deletes every database**. Don't use it to stop the stack.
+- Go and Java tests need Docker running (Testcontainers).
+- CI also runs `golangci-lint` v2 on the Go services.
 
-## Branching and versioning
-Branch convention: `gg-{service}/{version}` (e.g. `gg-catalog/1.0.0`).
-Versions are set manually. On merge to `main`, the release workflow
-auto-creates a git tag `gg-{service}/v{version}`.
+## Before calling something done
+- For a bug, write the failing test first and watch it fail.
+- Run the checks above for every service you changed.
+- For UI, look at the page in a browser. For payments, say whether it ran against real Stripe.
+- Report what was not tested.
 
-Each service has its own GitHub Actions workflow. It runs when that service's
-files change on `main`, on its branch pattern, or in a pull request into `main`.
-See `.github/workflows/` for details.
-
-## Conventions
-- One bounded context per service, private databases, REST sync + events async
-- Transactional outbox for all event publishing
-- Idempotency keys on all mutating ops
-- ADRs for non-trivial decisions — immutable, supersede don't edit
-- Service directories: `gg-{domain}` (e.g. `gg-storefront`, `gg-catalog`)
-- npm packages inside Turborepo: `@gg/{domain}` (e.g. `@gg/ui`, `@gg/types`)
-- Docker images: `gg-{domain}` (matches directory name)
-
-
-## Design system
-For any UI/frontend work, read `gg-design-system/` to apply the correct brand, colors, typography, and component style before writing any code.
-
-## How to work with me (Claude Code)
-- Don't skip reading gg-docs/ — it's the single source of truth
-- Push back if I ask for something that contradicts an accepted ADR
-- Prefer small PRs with clear exit criteria over big drops
-- Always follow best practices for the language and framework in use
-- Apply design patterns where genuinely needed — not for their own sake, but when they solve a real structural problem (see per-service patterns in gg-docs/01-tech-stack.md)
+## Git
+- Branch from `main` as `feat/…`, `fix/…`, `docs/…` or `chore/…`; one small pull request per change.
+  Commits follow Conventional Commits, e.g. `fix(orders): …`.
+- CI runs only for the services whose files changed.
+- `gg-{service}/{version}` branches are only for releases: merging one tags `gg-{service}/v{version}`.
+- The repository is public: no secrets, no personal data.

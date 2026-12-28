@@ -1,88 +1,37 @@
-# GG Storefront
+# gg-storefront
 
-Storefront and admin console (each with its own BFF) for gaming.gg — Next.js 16 Turborepo monorepo.
-Open Claude Code sessions from this directory for all storefront work.
+pnpm + Turborepo workspace with two Next.js 16 apps, each with its own backend-for-frontend.
 
-## Key paths (relative to this file)
-- Architecture & ADRs: `../gg-docs/` — read before making structural decisions
-- Design system reference: `../gg-design-system/` — read before writing any UI
-- Design tokens (canonical): `apps/storefront/app/globals.css`
-- Mock data (fallback when Catalog is down): `apps/storefront/lib/mock-data.ts`
-- Cart: `apps/storefront/lib/cart/` (Redis) and `components/cart/cart-provider.tsx` (client mirror)
+- `apps/storefront` — the store, port 3000
+- `apps/admin` — the admin console, `admin` role only, port 3002 (ADR-022)
+- `packages/ui` (`@gg/ui`) — shared components, `cn()` and the brand fonts
+- `packages/auth` (`@gg/auth`) — Keycloak + Auth.js
 
-## Monorepo structure
-```
-apps/storefront/     # Customer store (port 3000)
-apps/admin/          # Admin console, admin role only (port 3002, ADR-022)
-packages/auth/       # @gg/auth — shared Keycloak + Auth.js setup
-packages/ui/         # @gg/ui — shared cn() utility + GG components
-packages/types/      # @gg/types — Protobuf-generated types (Phase 1)
-packages/eslint-config/
-packages/typescript-config/
-```
+Use pnpm, never npm or npx. `pnpm dev --filter=storefront` runs one app.
 
-## Dev commands (run from this directory)
-| Command | Description |
-|---|---|
-| `pnpm dev` | Start storefront in watch mode |
-| `pnpm build` | Build all packages |
-| `pnpm check-types` | Type-check all packages |
-| `pnpm lint` | Lint all packages |
-| `pnpm test` | Unit tests for pure logic (`*.test.ts`, Node's test runner) |
-| `pnpm dev --filter=storefront` | Storefront only |
+## Data
+- Server Components by default; `"use client"` only for state, events or browser APIs.
+- Fetch in Server Components, change data in Server Actions (`lib/actions/`). The browser never
+  calls a backend service directly.
+- The cart lives in Redis (`lib/cart/`); `components/cart/cart-provider.tsx` mirrors it for instant
+  updates. Zustand only holds small UI state, read through selectors.
+- Admin screens handle a service being down: say what is missing and show the rest.
 
-## Stack
-- **Framework:** Next.js 16 · App Router · Server Components by default
-- **Language:** TypeScript (strict)
-- **Styling:** Tailwind CSS v4 + CSS custom properties
-- **Components:** shadcn/ui (Radix primitives) — `components.json` configured
-- **Icons:** Lucide React
-- **State:** Zustand (cart store)
-- **Fonts:** Orbitron (display) · Roboto (body) · Roboto Mono (specs/codes)
+## UI
+- Use the `gg-gaming-design` skill first. The real tokens are in each app's `app/globals.css`; when
+  a doc disagrees with it, the CSS wins.
+- Reuse `@gg/ui`. Its components are hand-built; shadcn/ui is approved but not installed.
+- Colors come from Tailwind token classes (`text-danger`, `bg-surface`), not inline styles.
+  Angled corners come from the `clip-cyber*` classes, not rounded ones.
+- Mobile first, 320px to 1440px. Check new pages at 375, 768 and 1280.
+- Every list needs an empty state with a way forward.
+- No `window.confirm`: confirm inside the page.
 
-## App Router conventions
-- Server Components by default — add `'use client'` only when needed (hooks, events, browser APIs)
-- Data fetching lives in Server Components or Server Actions; never in Client Components
-- Route handlers (`app/api/`) act as the BFF layer for external REST calls
-- All mutations go through Server Actions (`lib/actions/`)
+## Patterns
+Server Component for data with a Client Component for display; a custom hook for logic used twice;
+compound components for multi-part UI (`Stepper`); optimistic updates where waiting feels slow.
+Name the pattern in a one-line comment where you use it. No higher-order components or render props.
 
-## React design patterns
-Apply these patterns consistently. Mark every usage with a one-line comment so the pattern is visible in code review.
-
-| Pattern | When to use | Example |
-|---|---|---|
-| **Container / Presenter** | Any page that fetches or owns data | Server Component (container) → Client Component (presenter) |
-| **Custom Hook** | Stateful logic reused across ≥2 components | `useCart`, `useProductFilter`, `useCheckoutStep` |
-| **Compound Component** | Multi-part UI that shares implicit state | `<Stepper.Root>` + `<Stepper.Step>` for checkout |
-| **Optimistic UI** | Mutations where latency would feel slow | Add-to-cart: update store before any async response |
-| **Selector subscription** | Zustand — avoid subscribing to the whole store | `useCartStore((s) => s.items)` not `useCartStore()` |
-| **Empty state** | Any list or async result | Always pair an empty list with a recovery CTA |
-
-Do **not** use HOCs or render props — hooks and composition cover every case more clearly.
-
-## Responsive design
-Every page and component must work on mobile (320px) through desktop (1440px).
-
-- **Mobile-first** approach: base styles target mobile, scale up with `sm:` (640px), `md:` (768px), `lg:` (1024px)
-- **Typography:** use `clamp()` for hero text; `sm:` variants for body copy size steps
-- **Grids:** always define a mobile fallback column count (e.g. `grid-cols-2 sm:grid-cols-4 lg:grid-cols-8`)
-- **Navigation:** hamburger menu on mobile, horizontal links on `md:+`
-- **Drawers/modals:** full-width on mobile (`w-full`), fixed width on `sm:+`
-- **Padding/spacing:** tighter on mobile (`px-4`), expand at `sm:px-8 lg:px-12`
-- **Hide/show:** use `hidden md:flex` / `md:hidden` — never rely on overflow or horizontal scroll
-- Test every new page at 375px (iPhone SE), 768px (tablet), and 1280px (desktop) before marking done
-
-## Styling rules
-- Tailwind utility classes for layout/spacing/typography
-- CSS custom properties (`var(--color-primary)` etc.) for brand colors via `globals.css`
-- `clipPath` cuts via `.clip-cyber`, `.clip-cyber-sm`, `.clip-cyber-xs`, `.clip-cyber-btn`, `.clip-cyber-tr` CSS classes
-- No inline `style` for color/background/border — use Tailwind classes so `hover:` variants work correctly
-
-## shadcn/ui
-- Components land in `apps/storefront/components/ui/` (configured in `components.json`)
-- Add components: `npx shadcn@latest add <component>` from `apps/storefront/`
-- `cn()` utility comes from `@gg/ui`, not a local file
-
-## Current build status
-See `../gg-docs/05-roadmap.md`. Catalog, cart, login, checkout and order history run
-against the real services, and so does the admin console.
+## Tests
+`pnpm test` runs `*.test.ts` with Node's own test runner, so keep tested logic in plain modules with
+no React or Next.js imports, and import them with the `.ts` extension.

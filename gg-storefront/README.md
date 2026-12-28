@@ -92,7 +92,7 @@ pnpm build --filter=storefront
 
 Brand, color tokens, typography, and component guidelines are documented in:
 
-- [`gg-gaming-design-system/README.md`](../gg-gaming-design-system/README.md) — full design system reference
+- [`gg-gaming-design` skill](../.claude/skills/gg-gaming-design/README.md) — full design system reference
 - [`../gg-docs/08-design-system.md`](../gg-docs/08-design-system.md) — canonical token summary
 
 Primary font: **Orbitron** (display/brand) + **Roboto** (body) + **Roboto Mono** (specs/codes).

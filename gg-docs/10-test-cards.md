@@ -28,8 +28,7 @@ stripe listen --all-snapshot --forward-to localhost:8083/webhooks/stripe
 Or, without installing the Stripe CLI, from the repo root:
 
 ```bash
-docker run --rm -it \
-  -e STRIPE_API_KEY="$(grep '^STRIPE_API_KEY=' gg-local/.env | cut -d= -f2- | tr -d '\r')" \
+docker run --rm -it --env-file gg-local/.env \
   stripe/stripe-cli listen --all-snapshot \
   --forward-to host.docker.internal:8083/webhooks/stripe
 ```

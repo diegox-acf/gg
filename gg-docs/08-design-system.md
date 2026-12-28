@@ -3,9 +3,8 @@
 > Canonical design tokens and brand rules for GG Gaming (`gaming.gg`).
 > Source of truth for all UI work. When in doubt, check here first.
 >
-> The full interactive UI kit lives in `gg-gaming-design-system/`. Read that
-> directory alongside this doc — it contains the prototype, component previews,
-> and the Claude Code skill definition.
+> The full interactive UI kit lives in `.claude/skills/gg-gaming-design/`: the
+> prototype, component previews and the Claude Code skill definition.
 
 ---
 
@@ -25,7 +24,7 @@ No texture, no noise. Fast micro-interactions, no bounces.
 ## Color tokens
 
 These are the canonical values. The `colors_and_type.css` file in
-`gg-gaming-design-system/` contains the full CSS custom property definitions.
+`.claude/skills/gg-gaming-design/` contains the full CSS custom property definitions.
 
 ### Backgrounds (3 tiers)
 
@@ -74,9 +73,8 @@ These are the canonical values. The `colors_and_type.css` file in
 
 ## Typography
 
-> **Canonical fonts: Orbitron + Roboto.** The `colors_and_type.css` token file
-> lists Barlow/DM Sans — those are outdated. The built components and font
-> assets use Orbitron and Roboto exclusively.
+> **Canonical fonts: Orbitron + Roboto.** The older copy in `gg-design-system/`
+> still lists Barlow and DM Sans; ignore it.
 
 ### Font stacks
 
@@ -86,7 +84,7 @@ These are the canonical values. The `colors_and_type.css` file in
 | Body / UI | `'Roboto'` | `system-ui, sans-serif` |
 | Mono / Specs | `'Roboto Mono'` | `'Courier New', monospace` |
 
-Font assets are in `gg-design-system/assets/fonts/`. The apps load their own smaller web versions from
+Font assets are in `.claude/skills/gg-gaming-design/assets/fonts/`. The apps load their own smaller web versions from
 `gg-storefront/packages/ui/src/fonts/`, so builds never download fonts.
 
 ### Where each font is used
@@ -252,25 +250,5 @@ and primary experience.
 
 ## Claude Code skill
 
-The design system is packaged as a Claude Code skill in
-`gg-gaming-design-system/SKILL.md`. When invoked, it loads full brand context
-into Claude's session — making it an expert in GG Gaming design for prototypes
-or production code.
-
-**Current location:** `gg-gaming-design-system/SKILL.md` (not yet on the
-discovery path)
-
-**To activate it**, move the directory to the correct path:
-
-```bash
-# Project scope (works for this repo only — recommended)
-mkdir -p .claude/skills
-mv gg-gaming-design-system .claude/skills/gg-gaming-design
-
-# OR personal scope (works across all your projects)
-mkdir -p ~/.claude/skills
-cp -r gg-gaming-design-system ~/.claude/skills/gg-gaming-design
-```
-
-Once placed correctly, type `/gg-gaming-design` in any Claude Code session to
-load the full design system as context.
+The full UI kit is the `gg-gaming-design` skill in `.claude/skills/gg-gaming-design/`. Claude loads
+it for UI work, or type `/gg-gaming-design`.
