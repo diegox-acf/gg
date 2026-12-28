@@ -174,3 +174,48 @@ func TestCommitReleaseValidation(t *testing.T) {
 		t.Fatal("repo should not be called on invalid input")
 	}
 }
+
+// returnRepo serves an order's COMMITTED ids and records what gets returned.
+type returnRepo struct {
+	stubRepo
+	committed map[int64][]string
+	returned  []string
+	failOn    string
+}
+
+func (r *returnRepo) CommittedReservationIDsByOrder(_ context.Context, orderID int64) ([]string, error) {
+	return r.committed[orderID], nil
+}
+
+func (r *returnRepo) Return(_ context.Context, id string) (*Reservation, error) {
+	if id == r.failOn {
+		return nil, ErrStockConflict
+	}
+	r.returned = append(r.returned, id)
+	return &Reservation{ReservationID: id, Status: ReservationReturned}, nil
+}
+
+func TestReturnOrder(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("returns every committed reservation of that order", func(t *testing.T) {
+		repo := &returnRepo{committed: map[int64][]string{42: {"r1", "r2"}, 43: {"other"}}}
+		require.NoError(t, NewService(repo).ReturnOrder(ctx, 42))
+		require.Equal(t, []string{"r1", "r2"}, repo.returned)
+	})
+
+	t.Run("no-op when nothing is committed", func(t *testing.T) {
+		repo := &returnRepo{}
+		require.NoError(t, NewService(repo).ReturnOrder(ctx, 42))
+		require.Empty(t, repo.returned)
+	})
+
+	t.Run("surfaces a failure so the event is retried", func(t *testing.T) {
+		repo := &returnRepo{committed: map[int64][]string{42: {"r1", "r2"}}, failOn: "r2"}
+		require.ErrorIs(t, NewService(repo).ReturnOrder(ctx, 42), ErrStockConflict)
+	})
+
+	t.Run("rejects a non-positive order id", func(t *testing.T) {
+		require.ErrorIs(t, NewService(&returnRepo{}).ReturnOrder(ctx, 0), ErrInvalidRequest)
+	})
+}
