@@ -101,6 +101,7 @@ public class OrderService {
     }
 
     Order order = new Order(orderNumbers.next(), cmd.userId(), cmd.idempotencyKey(), CURRENCY);
+    order.setTraceParent(Tracing.currentTraceParent());
     var s = cmd.shipping();
     order.setShippingAddress(
         s.name(), s.line1(), s.line2(), s.city(), s.state(), s.postalCode(), s.country());

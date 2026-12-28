@@ -51,6 +51,8 @@ dependencies {
 	testImplementation("org.testcontainers:postgresql")
 	testImplementation("org.testcontainers:kafka")
 	testImplementation("org.springframework.kafka:spring-kafka-test")
+	// In-memory spans; production uses the agent's SDK, never this one.
+	testImplementation("io.opentelemetry:opentelemetry-sdk-testing")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

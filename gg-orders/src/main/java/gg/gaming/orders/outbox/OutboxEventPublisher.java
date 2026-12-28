@@ -2,12 +2,9 @@ package gg.gaming.orders.outbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import gg.gaming.orders.common.Tracing;
 import gg.gaming.orders.config.OutboxProperties;
-import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
-import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
-import io.opentelemetry.context.propagation.TextMapGetter;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
@@ -23,20 +20,6 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class OutboxEventPublisher {
-
-  /** Carrier getter over a single-entry {@code traceparent} map. */
-  private static final TextMapGetter<Map<String, String>> GETTER =
-      new TextMapGetter<>() {
-        @Override
-        public Iterable<String> keys(Map<String, String> carrier) {
-          return carrier.keySet();
-        }
-
-        @Override
-        public String get(Map<String, String> carrier, String key) {
-          return carrier == null ? null : carrier.get(key);
-        }
-      };
 
   private final KafkaTemplate<String, String> kafka;
   private final ObjectMapper objectMapper;
@@ -57,7 +40,7 @@ public class OutboxEventPublisher {
     String value = envelope(event);
     String key =
         String.valueOf(event.getAggregateId()); // per-aggregate ordering within a partition
-    try (Scope ignored = parentContext(event.getTraceParent()).makeCurrent()) {
+    try (Scope ignored = Tracing.contextFrom(event.getTraceParent()).makeCurrent()) {
       kafka.send(event.getTopic(), key, value).get(props.sendTimeoutMs(), TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -88,17 +71,5 @@ public class OutboxEventPublisher {
       // Payload was written by us as valid JSON; a failure here is a programming error.
       throw new IllegalStateException("Failed to build envelope for outbox id=" + event.getId(), e);
     }
-  }
-
-  /**
-   * Re-creates the originating span's context from the stored traceparent, or the current (empty)
-   * context if none was captured (e.g. rows written without an active span).
-   */
-  private Context parentContext(String traceparent) {
-    if (traceparent == null || traceparent.isBlank()) {
-      return Context.current();
-    }
-    return W3CTraceContextPropagator.getInstance()
-        .extract(Context.current(), Map.of("traceparent", traceparent), GETTER);
   }
 }

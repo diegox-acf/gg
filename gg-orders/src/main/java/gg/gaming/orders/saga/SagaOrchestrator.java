@@ -192,7 +192,8 @@ public class SagaOrchestrator {
     if (order.getStatus() == PAYING && order.getPaymentIntentId() != null) {
       reconcilePayment(orderId, order.getPaymentIntentId());
     } else {
-      begin(orderId); // PENDING/RESERVING, or PAYING before the intent was persisted
+      // PENDING/RESERVING, or PAYING before the intent was persisted
+      Tracing.resume(order.getTraceParent(), "resume checkout", orderId, () -> begin(orderId));
     }
   }
 
@@ -248,8 +249,7 @@ public class SagaOrchestrator {
             return;
           }
           guard(orderId, order.getStatus(), CONFIRMED);
-          order.setStatus(CONFIRMED);
-          emitTerminal(order, "OrderConfirmed", null);
+          finish(order, CONFIRMED, "OrderConfirmed", null);
           log.info("order {} CONFIRMED", orderId);
         });
   }
@@ -262,21 +262,31 @@ public class SagaOrchestrator {
           if (checkoutSettled(order.getStatus())) {
             return;
           }
-          order.setStatus(FAILED);
-          emitTerminal(order, "OrderFailed", reason);
+          finish(order, FAILED, "OrderFailed", reason);
         });
   }
 
-  private void emitTerminal(Order order, String eventType, String reason) {
-    outbox.save(
-        new OutboxEvent(
-            "Order",
-            order.getId(),
-            eventType,
-            ORDERS_TOPIC,
-            terminalPayload(order, eventType, reason),
-            Tracing.currentTraceId(),
-            Tracing.currentTraceParent()));
+  /**
+   * The terminal status and its outbox event, in the checkout's trace even when a webhook or the
+   * recovery worker is what finishes the order. Inventory's commit or release follows the event.
+   */
+  private void finish(Order order, OrderStatus terminal, String eventType, String reason) {
+    Tracing.resume(
+        order.getTraceParent(),
+        eventType,
+        order.getId(),
+        () -> {
+          order.setStatus(terminal);
+          outbox.save(
+              new OutboxEvent(
+                  "Order",
+                  order.getId(),
+                  eventType,
+                  ORDERS_TOPIC,
+                  terminalPayload(order, eventType, reason),
+                  Tracing.currentTraceId(),
+                  Tracing.currentTraceParent()));
+        });
   }
 
   // CancellationService.cancelledPayload is a near-verbatim copy of this method for the
