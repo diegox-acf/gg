@@ -146,6 +146,7 @@ public class CancellationService {
     order.setStatus(REFUNDING);
     order.setCancellationReason(reason);
     order.setCancelledBy(actor.id());
+    order.setTraceParent(Tracing.currentTraceParent()); // the refund continues this request's trace
     int attempt = order.getRefundAttempts() + 1;
     order.setRefundAttempts(attempt);
     audit.record(
@@ -196,27 +197,32 @@ public class CancellationService {
             log.warn("order {} is {} — ignoring refund confirmation", orderId, order.getStatus());
             return;
           }
-          order.setStatus(CANCELLED);
-          order.setCancelledAt(Instant.now());
-          if (order.getRefundId() == null) {
-            order.setRefundId(refundId);
-          }
-          audit.record(
-              Actor.SYSTEM,
-              AuditLog.CANCELLED,
-              order,
-              Collections.singletonMap("refund_id", order.getRefundId()));
-          outbox.save(
-              new OutboxEvent(
-                  "Order",
-                  orderId,
-                  "OrderCancelled",
-                  ORDERS_TOPIC,
-                  cancelledPayload(order),
-                  Tracing.currentTraceId(),
-                  Tracing.currentTraceParent()));
-          log.info("order {} CANCELLED — refund complete", orderId);
+          Tracing.resume(
+              order.getTraceParent(), "OrderCancelled", orderId, () -> cancel(order, refundId));
         });
+  }
+
+  private void cancel(Order order, String refundId) {
+    order.setStatus(CANCELLED);
+    order.setCancelledAt(Instant.now());
+    if (order.getRefundId() == null) {
+      order.setRefundId(refundId);
+    }
+    audit.record(
+        Actor.SYSTEM,
+        AuditLog.CANCELLED,
+        order,
+        Collections.singletonMap("refund_id", order.getRefundId()));
+    outbox.save(
+        new OutboxEvent(
+            "Order",
+            order.getId(),
+            "OrderCancelled",
+            ORDERS_TOPIC,
+            cancelledPayload(order),
+            Tracing.currentTraceId(),
+            Tracing.currentTraceParent()));
+    log.info("order {} CANCELLED — refund complete", order.getId());
   }
 
   /**
@@ -231,11 +237,16 @@ public class CancellationService {
             return;
           }
           revertToConfirmed(order);
-          audit.record(
-              Actor.SYSTEM,
-              AuditLog.REFUND_FAILED,
-              order,
-              Map.of("reason", reason, "attempt", order.getRefundAttempts()));
+          Tracing.resume(
+              order.getTraceParent(),
+              "refund failed",
+              orderId,
+              () ->
+                  audit.record(
+                      Actor.SYSTEM,
+                      AuditLog.REFUND_FAILED,
+                      order,
+                      Map.of("reason", reason, "attempt", order.getRefundAttempts())));
           log.warn("order {} refund failed ({}) — back to CONFIRMED", orderId, reason);
         });
   }

@@ -298,6 +298,8 @@ All services run in a single `docker-compose` network. Service discovery via con
 ### Traces
 - OpenTelemetry SDK in every service (auto-instrumentation where available).
 - Trace context propagated through HTTP headers and Kafka message headers (W3C TraceContext).
+- Work finished by a Stripe webhook continues the trace that started it, using the `traceparent`
+  stored on the order (ADR-025).
 - Sampled at 100% in dev, configurable in higher envs.
 - Tempo stores traces; Grafana visualizes.
 

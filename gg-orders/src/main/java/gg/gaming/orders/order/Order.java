@@ -86,6 +86,13 @@ public class Order {
   @Column(name = "cancelled_by")
   private String cancelledBy;
 
+  /**
+   * W3C traceparent of the request that started the saga the order is in: the checkout, then the
+   * cancellation if there is one. Steps that run later continue this trace (ADR-025).
+   */
+  @Column(name = "traceparent")
+  private String traceParent;
+
   @Column(name = "idempotency_key", nullable = false, updatable = false)
   private String idempotencyKey;
 
@@ -235,6 +242,14 @@ public class Order {
 
   public String getCancelledBy() {
     return cancelledBy;
+  }
+
+  public void setTraceParent(String traceParent) {
+    this.traceParent = traceParent;
+  }
+
+  public String getTraceParent() {
+    return traceParent;
   }
 
   public long getSubtotalCents() {
