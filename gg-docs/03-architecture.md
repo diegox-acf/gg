@@ -287,7 +287,7 @@ All services run in a single `docker-compose` network. Service discovery via con
 | prometheus | 9090 | metrics |
 | loki | 3100 | logs |
 | tempo | 3200 | traces |
-| grafana | 3001 | dashboards (admin/admin) |
+| grafana | 3001 | dashboards (admin/admin on first start) |
 | catalog service | 8080 | REST |
 | orders service | 8081 | REST |
 | inventory service | 8082 | REST |
@@ -304,8 +304,16 @@ All services run in a single `docker-compose` network. Service discovery via con
 - Tempo stores traces; Grafana visualizes.
 
 ### Metrics
-- Prometheus scrapes `/metrics` endpoints via static scrape configs in `docker/prometheus.yml`.
-- Each service exposes RED metrics (Rate, Errors, Duration) plus domain metrics (orders created, reservations failed, etc).
+- The backend services send runtime and HTTP metrics to the OTel Collector, which writes them to Prometheus.
+- Tempo's metrics generator derives RED metrics (Rate, Errors, Duration) for all five services from their server spans (`traces_spanmetrics_*`).
+- There are no domain metrics. Business figures are read from the service databases with a read-only role (ADR-026).
+
+### Dashboards
+Provisioned from `gg-local/grafana/provisioning/dashboards/` into the "GG Gaming" folder:
+- **Store** (`localhost:3001/d/gg-store`): sales, checkout failures, request rate, errors and latency per service, events, stock reservations, resources and logs.
+- **Admin** (`localhost:3001/d/gg-admin`): refunds and why they failed, admin changes, products to restock, refused admin requests.
+
+Grafana can't save over them. To change one, edit it in Grafana, export the JSON and replace the file.
 
 ### Logs
 - Structured JSON logs via OTLP to otel-collector → Loki.

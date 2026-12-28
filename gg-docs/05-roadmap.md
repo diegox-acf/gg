@@ -153,7 +153,7 @@ Reservation is **synchronous REST**, terminal commit/release is **Kafka** — se
 **Deliverables:**
 - Load test with k6: steady-state and flash-sale scenarios
 - DLQ (dead-letter topic) monitoring and alerting rules
-- Grafana dashboards for each service (RED metrics + domain metrics)
+- ~~Grafana dashboards~~ ✅ done early, 2026-12-28: a Store and an Admin dashboard (ADR-026)
 - Alertmanager → Slack with at least 5 meaningful alerts
 - Chaos test documented: kill each service mid-operation, verify recovery
 - README updates, architecture diagram exported, demo script written
