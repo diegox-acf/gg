@@ -41,9 +41,9 @@ public interface OrderRepository
   @EntityGraph(attributePaths = "lineItems")
   List<Order> findByUserIdOrderByCreatedAtDesc(String userId);
 
-  /** Ids of orders in the given statuses — the recovery worker's work set (non-terminal). */
-  @Query("SELECT o.id FROM Order o WHERE o.status IN :statuses")
-  List<Long> findIdsByStatusIn(Collection<OrderStatus> statuses);
+  /** Non-terminal orders and their statuses — the recovery worker's work set. */
+  @Query("SELECT o.id AS id, o.status AS status FROM Order o WHERE o.status IN :statuses")
+  List<IdAndStatus> findIdAndStatusByStatusIn(Collection<OrderStatus> statuses);
 
   // ── Admin read model (gg-admin console). The paginated list uses
   //    JpaSpecificationExecutor.findAll(Specification, Pageable) (see AdminOrderService) so
@@ -68,5 +68,12 @@ public interface OrderRepository
     OrderStatus getStatus();
 
     long getCount();
+  }
+
+  /** Projection for {@link #findIdAndStatusByStatusIn(Collection)}. */
+  interface IdAndStatus {
+    long getId();
+
+    OrderStatus getStatus();
   }
 }

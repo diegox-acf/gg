@@ -1,10 +1,12 @@
 package gg.gaming.orders.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
 import gg.gaming.orders.TestcontainersConfiguration;
 import gg.gaming.orders.common.OrderStatus;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +42,26 @@ class OrderRepositoryTest {
     orders.flush();
 
     assertThat(orders.findByIdForUpdate(order.getId())).map(Order::getId).contains(order.getId());
+  }
+
+  @Test
+  void findIdAndStatusReturnsOnlyOrdersInTheGivenStatuses() {
+    Order pending = orders.save(newPendingOrder());
+    Order refunding = orders.save(newPendingOrder());
+    refunding.setStatus(OrderStatus.REFUNDING);
+    Order confirmed = orders.save(newPendingOrder());
+    confirmed.setStatus(OrderStatus.CONFIRMED);
+    orders.flush();
+
+    // The recovery worker routes on the projected status, so each id must carry its own.
+    assertThat(
+            orders.findIdAndStatusByStatusIn(
+                EnumSet.of(OrderStatus.PENDING, OrderStatus.REFUNDING)))
+        .extracting(OrderRepository.IdAndStatus::getId, OrderRepository.IdAndStatus::getStatus)
+        .contains(
+            tuple(pending.getId(), OrderStatus.PENDING),
+            tuple(refunding.getId(), OrderStatus.REFUNDING))
+        .doesNotContain(tuple(confirmed.getId(), OrderStatus.CONFIRMED));
   }
 
   @Test
