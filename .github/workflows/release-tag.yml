@@ -16,17 +16,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract service and version from branch name
         id: extract
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
-          BRANCH="${{ github.event.pull_request.head.ref }}"
           # Matches: gg-{service}/{version}  e.g. gg-catalog/1.0.0
-          if [[ "$BRANCH" =~ ^(gg-[a-z]+(-[a-z]+)*)/([0-9]+\.[0-9]+\.[0-9]+.*)$ ]]; then
+          if [[ "$BRANCH" =~ ^(gg-[a-z]+(-[a-z]+)*)/([0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.-]*)$ ]]; then
             echo "service=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
             echo "version=${BASH_REMATCH[3]}" >> "$GITHUB_OUTPUT"
             echo "should_tag=true" >> "$GITHUB_OUTPUT"
@@ -36,10 +37,11 @@ jobs:
 
       - name: Create and push git tag
         if: steps.extract.outputs.should_tag == 'true'
+        env:
+          TAG: ${{ steps.extract.outputs.service }}/v${{ steps.extract.outputs.version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          TAG="${{ steps.extract.outputs.service }}/v${{ steps.extract.outputs.version }}"
           git tag "$TAG"
           git push origin "$TAG"
           echo "Tagged as $TAG"
