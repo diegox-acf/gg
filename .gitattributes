@@ -1,0 +1,13 @@
+# LF everywhere: the shell scripts, gofmt and Linux CI expect it, whatever core.autocrlf says
+* text=auto eol=lf
+
+*.bat text eol=crlf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.ttf binary
+*.jar binary
