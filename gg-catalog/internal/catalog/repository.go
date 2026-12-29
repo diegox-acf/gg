@@ -18,7 +18,8 @@ type Repository interface {
 	UpdateProduct(ctx context.Context, actor Actor, id int64, in ProductWrite) (*Product, error)
 	DeleteProduct(ctx context.Context, actor Actor, id int64) error
 	SaveImage(ctx context.Context, actor Actor, img *ProductImage) (*ProductImage, error)
-	DeleteImage(ctx context.Context, actor Actor, id int64) (key string, err error)
+	// DeleteImage also reports whether another image row still uses the same file.
+	DeleteImage(ctx context.Context, actor Actor, id int64) (key string, inUse bool, err error)
 
 	ListImages(ctx context.Context, productID int64) ([]*ProductImage, error)
 	ListAudit(ctx context.Context, filter AuditFilter) (*AuditPage, error)

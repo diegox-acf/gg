@@ -48,8 +48,9 @@ func (r *Repository) ListProducts(ctx context.Context, filter catalog.ListProduc
 
 	var nextToken string
 	if int32(len(products)) > filter.PageSize {
-		nextToken = fmt.Sprintf("%d", products[filter.PageSize].ID)
 		products = products[:filter.PageSize]
+		// The next page starts after the last product returned, not after the extra one.
+		nextToken = fmt.Sprintf("%d", products[len(products)-1].ID)
 	}
 
 	return products, nextToken, nil
@@ -234,18 +235,22 @@ func (r *Repository) ListImages(ctx context.Context, productID int64) ([]*catalo
 	return imgs, rows.Err()
 }
 
-func (r *Repository) DeleteImage(ctx context.Context, actor catalog.Actor, id int64) (string, error) {
+func (r *Repository) DeleteImage(ctx context.Context, actor catalog.Actor, id int64) (string, bool, error) {
+	var inUse bool
 	img := &catalog.ProductImage{ID: id}
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, queryDeleteImage, id).Scan(&img.ProductID, &img.Key); err != nil {
 			return err
 		}
+		if err := tx.QueryRow(ctx, queryImageKeyInUse, img.Key).Scan(&inUse); err != nil {
+			return fmt.Errorf("check image key: %w", err)
+		}
 		return recordImageAudit(ctx, tx, actor, catalog.AuditImageDeleted, img)
 	})
 	if err != nil {
-		return "", fmt.Errorf("delete image %d: %w", id, err)
+		return "", false, fmt.Errorf("delete image %d: %w", id, err)
 	}
-	return img.Key, nil
+	return img.Key, inUse, nil
 }
 
 // recordImageAudit files an image change under its product, so it shows in the product's history.
