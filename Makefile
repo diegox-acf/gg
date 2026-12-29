@@ -3,7 +3,7 @@
         inventory-build inventory-test \
         storefront-dev storefront-build \
         seed-images \
-        up down infra-up infra-down
+        env up down infra-up infra-down
 
 # --- Catalog (Go) ---
 
@@ -48,6 +48,16 @@ seed-images:
 	cp gg-product-images/* gg-local/volumes/images/
 
 # --- Infra ---
+
+# First-time setup: create gg-local/.env with its own AUTH_SECRET. Never touches an existing file.
+env:
+	@if [ -e gg-local/.env ]; then \
+		echo "gg-local/.env already exists, leaving it alone"; \
+	else \
+		secret=$$(openssl rand -base64 32) && \
+		sed "s|^AUTH_SECRET=.*|AUTH_SECRET=$$secret|" gg-local/.env.example > gg-local/.env && \
+		echo "Created gg-local/.env"; \
+	fi
 
 infra-up:
 	cd gg-local && docker compose up -d
