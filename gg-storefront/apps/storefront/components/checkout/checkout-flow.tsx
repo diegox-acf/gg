@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Input } from "@gg/ui";
 import { Stepper } from "./stepper";
 import { StripePaymentStep, type PendingOrder } from "./stripe-payment-step";
 import { useCheckoutStep } from "@/lib/hooks/use-checkout-step";
 import { useCart } from "@/components/cart/cart-provider";
+import { attemptFor, type CheckoutAttempt } from "@/lib/order/checkout-attempt";
 import { placeOrder } from "@/lib/actions/checkout";
 import { formatPrice } from "@/lib/mock-data";
 
@@ -81,6 +82,7 @@ export function CheckoutFlow() {
   const [pendingOrder, setPendingOrder] = useState<PendingOrder | null>(null);
   const [creating, setCreating] = useState(false);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const attempt = useRef<CheckoutAttempt | null>(null);
 
   const taxCents = Math.round(subtotal * TAX_RATE);
   const totalCents = subtotal + SHIPPING_CENTS + taxCents;
@@ -113,8 +115,15 @@ export function CheckoutFlow() {
   async function startOrder(): Promise<boolean> {
     setCreating(true);
     setOrderError(null);
-    const result = await placeOrder(shipping);
+    // If the answer gets lost, the order may exist: keep the key so the next click finds it.
+    attempt.current = attemptFor(attempt.current, JSON.stringify([shipping, items]));
+    const result = await placeOrder(shipping, attempt.current.key).catch(() => ({
+      ok: false as const,
+      error: "Checkout is temporarily unavailable. Please try again.",
+      orderFailed: false,
+    }));
     setCreating(false);
+    if (result.ok || result.orderFailed) attempt.current = null;
     if (!result.ok) {
       setOrderError(result.error);
       return false;

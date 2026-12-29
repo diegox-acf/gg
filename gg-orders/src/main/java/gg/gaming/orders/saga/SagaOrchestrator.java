@@ -128,10 +128,14 @@ public class SagaOrchestrator {
     }
 
     // Step 2 — create the PaymentIntent (PAYING) and return its client_secret. The terminal
-    // transition is the webhook's job later; re-entry after an intent exists doesn't re-create one.
+    // transition is the webhook's job later; re-entry after an intent exists returns that one's
+    // secret, so a customer whose first response got lost can still pay the same order.
     Order paying = managed(orderId);
-    if (paying.getStatus() == PAYING && paying.getPaymentIntentId() == null) {
-      return initiatePayment(paying);
+    if (paying.getStatus() == PAYING) {
+      return paying.getPaymentIntentId() == null
+          ? initiatePayment(paying)
+          : new CheckoutResult(
+              orderId, PAYING, payments.getClientSecret(paying.getPaymentIntentId()));
     }
     return new CheckoutResult(orderId, currentStatus(orderId), null);
   }

@@ -109,6 +109,19 @@ public class StripePaymentGateway {
   }
 
   /**
+   * The {@code client_secret} of a PaymentIntent that already exists, for a customer who repeats
+   * the checkout request (ADR-021). Throws {@link PaymentGatewayException} on a Stripe error.
+   */
+  public String getClientSecret(String paymentIntentId) {
+    try {
+      return PaymentIntent.retrieve(paymentIntentId).getClientSecret();
+    } catch (StripeException e) {
+      throw new PaymentGatewayException(
+          "stripe retrievePaymentIntent failed: " + e.getMessage(), e);
+    }
+  }
+
+  /**
    * Closes a PaymentIntent so no card can pay it any more, and returns its resulting status: {@code
    * canceled}, or whatever it already was if Stripe can't cancel it ({@code succeeded} when the
    * customer paid with another card first). Safe to repeat. Throws {@link PaymentGatewayException}

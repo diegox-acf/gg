@@ -1,6 +1,5 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
 import { auth } from "@/auth";
 import { getCart } from "@/lib/cart/cart-repo";
 import {
@@ -36,17 +35,34 @@ export type PlaceOrderResult =
       itemCount: number;
       email: string;
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** This attempt's order failed for good, so trying again needs a new attempt key. */
+      orderFailed?: boolean;
+    };
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * Creates the order and begins the saga (reserve → create PaymentIntent). Returns the Stripe
  * client_secret for the browser to confirm the card with Elements (ADR-021). Called when the user
  * advances to the payment step — so an out-of-stock cart fails here, before any card entry.
+ *
+ * `attemptKey` names one try at buying this cart. Repeating a call with the same key returns the
+ * same order instead of placing a second one.
  */
-export async function placeOrder(shipping: ShippingInput): Promise<PlaceOrderResult> {
+export async function placeOrder(
+  shipping: ShippingInput,
+  attemptKey: string,
+): Promise<PlaceOrderResult> {
   const session = await auth();
   if (!session?.user?.id) {
     return { ok: false, error: "Please sign in to complete checkout." };
+  }
+
+  if (!UUID.test(attemptKey)) {
+    return { ok: false, error: "Checkout is temporarily unavailable. Please try again." };
   }
 
   const items = await getCart();
@@ -55,7 +71,7 @@ export async function placeOrder(shipping: ShippingInput): Promise<PlaceOrderRes
   }
 
   try {
-    const { order, client_secret } = await createOrder(session.user.id, randomUUID(), {
+    const { order, client_secret } = await createOrder(session.user.id, attemptKey, {
       items: items.map((i) => ({ product_id: Number(i.id), quantity: i.qty })),
       shipping: {
         name: `${shipping.firstName} ${shipping.lastName}`.trim(),
@@ -73,6 +89,7 @@ export async function placeOrder(shipping: ShippingInput): Promise<PlaceOrderRes
       return {
         ok: false,
         error: "We couldn't reserve all of your items — they may be out of stock.",
+        orderFailed: true,
       };
     }
 
