@@ -19,6 +19,7 @@ This folder contains the planning, architecture, and decision documentation for 
 | 08 | [Design system](./08-design-system.md) | Canonical tokens: colors, typography, spacing, components, motion |
 | 09 | [Data model](./09-data-model.md) | Full DB schema for gg_catalog, gg_orders, gg_inventory — MVP sealed |
 | 10 | [Test cards](./10-test-cards.md) | Stripe test cards for checkout and refunds, and what the app does with each |
+| 11 | [Code health](./11-code-health.md) | Snapshot from 2026-12-28: bugs, outdated parts, wrong docs, missing tests |
 
 ## How to use these docs
 
