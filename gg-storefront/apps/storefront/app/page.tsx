@@ -86,7 +86,7 @@ export default async function HomePage() {
             </p>
           </div>
           <Link
-            href="/category/gpus"
+            href="/category/gpu"
             className="clip-cyber-xs whitespace-nowrap bg-fg-inverse px-5 py-2.5 font-display text-[11px] font-extrabold uppercase tracking-[0.12em] text-primary transition-opacity duration-150 hover:opacity-85"
           >
             Shop Sale →
@@ -97,7 +97,7 @@ export default async function HomePage() {
         <section>
           <SectionHeader
             title="Featured Products"
-            action={{ href: "/category/gpus", label: "View all" }}
+            action={{ href: "/category/gpu", label: "View all" }}
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {products.map((product, i) => (

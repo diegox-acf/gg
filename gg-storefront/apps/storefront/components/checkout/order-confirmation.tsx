@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Loader2, X } from "lucide-react";
+import { Check, Clock, Loader2, X } from "lucide-react";
 import { Badge, buttonVariants } from "@gg/ui";
 import { useOrderHydrated, useOrderStore } from "@/lib/order/order-store";
 import { getOrderStatus } from "@/lib/actions/checkout";
@@ -19,7 +19,7 @@ function formatDate(d: Date): string {
 }
 
 const POLL_INTERVAL_MS = 1500;
-const MAX_POLLS = 20; // ~30s — covers webhook lag; after that we show "processing"
+const MAX_POLLS = 20; // ~30s — covers webhook lag; after that we say it is still processing
 
 export function OrderConfirmation() {
   const router = useRouter();
@@ -29,6 +29,7 @@ export function OrderConfirmation() {
   // Payment is async (ADR-020): the order is PAYING when we land here; poll until the webhook
   // drives it to CONFIRMED/FAILED.
   const [status, setStatus] = useState<OrderStatus>("PAYING");
+  const [gaveUp, setGaveUp] = useState(false);
 
   // Reached without placing an order (e.g. direct visit / refresh after close).
   useEffect(() => {
@@ -40,7 +41,8 @@ export function OrderConfirmation() {
     let polls = 0;
     let active = true;
     const tick = async () => {
-      const res = await getOrderStatus(order.id);
+      // A failed check says nothing about the order, so it counts as "no news yet".
+      const res = await getOrderStatus(order.id).catch(() => null);
       if (!active) return;
       // Cancelled since checkout (page reopened later): there is no payment left to confirm.
       if (res && (res.status === "REFUNDING" || res.status === "CANCELLED")) {
@@ -51,6 +53,7 @@ export function OrderConfirmation() {
       polls += 1;
       if (res && (res.status === "CONFIRMED" || res.status === "FAILED")) return; // terminal
       if (polls < MAX_POLLS) timer = setTimeout(tick, POLL_INTERVAL_MS);
+      else setGaveUp(true);
     };
     let timer = setTimeout(tick, 0);
     return () => {
@@ -108,19 +111,26 @@ export function OrderConfirmation() {
       >
         {confirmed ? (
           <Check size={30} className="text-success" strokeWidth={2.5} />
+        ) : gaveUp ? (
+          <Clock size={28} className="text-primary" />
         ) : (
           <Loader2 size={28} className="animate-spin text-primary" />
         )}
       </div>
 
       <h1 className="font-display text-[28px] font-black uppercase tracking-[0.02em] text-fg-1 sm:text-[32px]">
-        {confirmed ? "Order Confirmed" : "Finalizing Order"}
+        {confirmed ? "Order Confirmed" : gaveUp ? "Still Processing" : "Finalizing Order"}
       </h1>
       <p className="mx-auto mt-2.5 max-w-[42ch] font-body text-[14px] leading-[1.6] text-fg-2">
         {confirmed ? (
           <>
             Thanks! Your order has been placed. We&apos;ll send a confirmation to{" "}
             <span className="text-fg-1">{order.email}</span> shortly.
+          </>
+        ) : gaveUp ? (
+          <>
+            This is taking longer than usual. You don&apos;t need to pay again: check your orders
+            in a few minutes for the result.
           </>
         ) : (
           <>Confirming your payment — this only takes a moment.</>

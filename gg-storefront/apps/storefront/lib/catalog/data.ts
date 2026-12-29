@@ -9,6 +9,7 @@ import {
   fetchProducts,
 } from "./client";
 import { mapCategory, mapProduct } from "./mapper";
+import { collectPages } from "./pages";
 import {
   MOCK_CATEGORIES,
   MOCK_PRODUCTS,
@@ -61,6 +62,21 @@ export function getProducts(opts?: {
     opts?.categorySlug
       ? mockProductsByCategory(opts.categorySlug)
       : MOCK_PRODUCTS,
+  );
+}
+
+/** Every product in a category. The category page sorts and filters the whole list. */
+export function getCategoryProducts(categorySlug: string): Promise<MockProduct[]> {
+  return withFallback(
+    "getCategoryProducts",
+    async () => {
+      const products = await collectPages(async (pageToken) => {
+        const page = await fetchProducts({ categoryId: categorySlug, pageSize: 100, pageToken });
+        return { items: page.products ?? [], next: page.next_page_token };
+      });
+      return products.map(mapProduct);
+    },
+    mockProductsByCategory(categorySlug),
   );
 }
 

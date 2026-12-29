@@ -124,7 +124,7 @@ export function HomeHero({ drops }: { drops: MockProduct[] }) {
           {/* CTAs */}
           <div className="mt-9 flex flex-wrap items-end gap-4">
             <Link
-              href="/category/gpus"
+              href="/category/gpu"
               aria-label="Shop now"
               className="group flex h-[88px] w-[100px] flex-col justify-between bg-primary p-4 text-fg-inverse transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:bg-primary-hover hover:shadow-[0_8px_32px_var(--color-primary-muted)]"
               style={{
@@ -144,7 +144,7 @@ export function HomeHero({ drops }: { drops: MockProduct[] }) {
             </Link>
 
             <Link
-              href="/category/cpus"
+              href="/category/cpu"
               className={buttonVariants({ variant: "secondary", size: "lg" })}
             >
               Explore CPUs

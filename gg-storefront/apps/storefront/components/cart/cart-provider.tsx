@@ -49,6 +49,13 @@ export function CartProvider({
   children: React.ReactNode;
 }) {
   const [items, setItems] = useState<CartItem[]>(initialItems);
+  // The layout outlives a login, which swaps the guest cart for the account's. So take the
+  // server's cart whenever it renders a new one, not only the first time.
+  const [serverItems, setServerItems] = useState(initialItems);
+  if (serverItems !== initialItems) {
+    setServerItems(initialItems);
+    setItems(initialItems);
+  }
   const [optimisticItems, applyOptimistic] = useOptimistic(
     items,
     (state, m: CartMutation) => applyCartMutation(state, m),
