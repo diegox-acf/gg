@@ -40,6 +40,7 @@ Security findings that could be exploited are not listed, because this repositor
 | B14 | `nav.tsx`, `nav-client.tsx` | The mobile menu is positioned against the icon group, so it is only as wide as the icons. | Position it against the nav bar. | Read, not viewed |
 | B15 | Store `globals.css`, `@gg/ui` button | In the light theme accent text has about 1.05:1 contrast, and keyboard focus is invisible on clipped buttons. | An accent color for text; a visible focus style. | Reported |
 | B16 | `apps/storefront/lib/actions/checkout.ts` `placeOrder` | Every click creates a new idempotency key. If Orders is slow and the customer tries again, there are two orders and two reservations. Breaks a `CLAUDE.md` rule. | One key per checkout attempt, kept across retries. | Read |
+| B17 | `instrumentation.ts` in both apps | In Docker the store's traces never join the backend's, so a checkout shows up as separate traces (ADR-025 wants one). `@vercel/otel` only sends the trace header to URLs listed in `propagateContextUrls`, and none are. | List the service URLs. | Seen on a running stack (store); admin read only |
 
 ### Medium
 - **Stock reserved twice or not at all** (Inventory `Reserve`, Reported): two calls with the same key at once return a 500, and a replay returns success even if the reservation has expired.
