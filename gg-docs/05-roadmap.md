@@ -9,9 +9,10 @@
 | 0 — Local infrastructure | Complete |
 | 1 — Catalog + storefront | Complete |
 | 2 — Identity and cart | Complete |
-| 3 — The saga | Complete (one tracing gap, noted there) |
-| 4 — Hardening and polish | Deferred (2026-06-24) |
+| 3 — The saga | Complete |
+| 4 — Hardening and polish | **Next**, starting with the reliability bugs |
 | 5 — Extensions | Admin console done (ADR-022 to ADR-024); the other extensions are optional |
+| 6 — Deploy to AWS | Later |
 
 CI runs per service on pull requests into `main` and on pushes to `main`.
 
@@ -21,7 +22,8 @@ CI runs per service on pull requests into `main` and on pushes to `main`.
 
 Each phase has an **exit criteria** that must be demonstrably met before the next phase starts. No partial credit — if week 1 exit criteria isn't met, week 2 doesn't start. Scope slides, the bar doesn't.
 
-This is the "aggressive 4–6 weeks, core features first" plan. If it slips to 8 weeks, that's fine — what matters is that each phase is actually complete.
+New features follow the [SDD workflow](./12-sdd-workflow.md): one at a time, each with an approved spec
+and plan.
 
 ## Phase 0 — Local infrastructure stack ✓ COMPLETE
 
@@ -30,7 +32,7 @@ This is the "aggressive 4–6 weeks, core features first" plan. If it slips to 8
 **Deliverables (done):**
 - `gg-local/docker-compose.yml`: Postgres ×3, Redis, Kafka (KRaft, no ZooKeeper), Kafka UI, OTel Collector, Prometheus, Loki, Tempo, Grafana
 - Config files in `gg-local/`: otel-collector.yaml, prometheus.yml, tempo.yaml, loki.yaml, grafana datasource provisioning
-- Design system implemented (`docs/08-design-system.md`, applied to storefront)
+- Design system implemented (`08-design-system.md`, applied to storefront)
 
 **Exit criteria (met):** (commands run from `gg-local/`)
 1. `docker compose up -d` starts all containers healthy
@@ -143,25 +145,38 @@ Reservation is **synchronous REST**, terminal commit/release is **Kafka** — se
 
 **This is the pivotal phase.** Everything else is setup for this.
 
-## Phase 4 — Hardening and polish (Week 5)
-
-> **Status: deferred** (decision 2026-06-24). Phase 4 is skipped for now in favor of
-> Phase 5 extensions (admin dashboard first). Revisit before any real launch.
+## Phase 4 — Hardening and polish (NEXT)
 
 **Goal:** The system is demonstrably robust and observable.
 
-**Deliverables:**
-- Load test with k6: steady-state and flash-sale scenarios
-- DLQ (dead-letter topic) monitoring and alerting rules
-- ~~Grafana dashboards~~ ✅ done early, 2026-12-28: a Store and an Admin dashboard (ADR-026)
-- Alertmanager → Slack with at least 5 meaningful alerts
-- Chaos test documented: kill each service mid-operation, verify recovery
-- README updates, architecture diagram exported, demo script written
+Skipped on 2026-06-24 in favor of the admin console, and next since 2026-12-28. Each row is one
+feature, built with the [SDD workflow](./12-sdd-workflow.md), in this order. The number in
+`specs/NNN-…` is given when its spec starts.
+
+**First, the reliability bugs** from the [code health report](./11-code-health.md). Alerts and load
+tests would only keep reporting them.
+
+| Feature | Covers | Status |
+|---|---|---|
+| Late payments and checkout recovery | An unpaid order expires before its stock is released, and the recovery scan leaves running checkouts alone (B1, B4) | Next |
+| Events survive an outage | A failed event is never lost, and a short database outage doesn't fill the dead-letter topic (B2) | — |
+| Checkout under load | Reserving the same products at once doesn't deadlock, and a slow service doesn't stall Orders (B5, B6) | — |
+
+**Then, hardening:**
+
+| Feature | Covers | Status |
+|---|---|---|
+| Alerts and dead-letter monitoring | At least 5 useful alerts sent to Slack, and a way to see and replay dead letters | — |
+| Load tests | k6: steady traffic and a flash sale, against the targets in [04](./04-scalability-and-nfr.md) | — |
+| Failure tests | Stop each service in the middle of a checkout and check that it recovers | — |
+| Presentation | README, architecture diagram and demo script | — |
+
+Done early, 2026-12-28: a Store and an Admin dashboard in Grafana (ADR-026).
 
 **Exit criteria:**
-1. Load test sustains target RPS without errors; p95 latencies within budget
-2. Alerts fire correctly for induced failures
-3. A new engineer could read the docs and run the system locally in under an hour
+1. The load test reaches its targets without errors, or the targets were changed with a reason
+2. Alerts fire for failures caused on purpose
+3. A new engineer can read the docs and run the system locally in under an hour
 4. The demo video is recorded
 
 ## Phase 5 — Extensions (Week 6+, optional)
@@ -180,8 +195,14 @@ Pick from this list based on remaining time and what you want to learn next:
 - **Search service** (Go): OpenSearch integration
 - **Separate Payments service** (Java): extract from Orders, practice service decomposition
 - **Service mesh** (Istio or Linkerd): mTLS, traffic policies (via docker-compose networks)
-- **Chaos testing** with manual container kills and network partition simulation
-- **k6 load profiles** for steady-state and flash-sale scenarios
+
+## Phase 6 — Deploy to AWS (later)
+
+Deploy the stack to AWS with Terragrunt and Terraform. `gg-infra/` holds the first attempt (May 2026)
+and is kept for this. Before it starts:
+
+- A new ADR that replaces ADR-013 (Compose only) and chooses where the containers run and the budget.
+- Authentication between services, and real secrets instead of the development defaults.
 
 ## What we will NOT do
 
@@ -193,12 +214,6 @@ To prevent scope creep, the following are explicitly deferred indefinitely:
 - Accessibility audit beyond sensible defaults
 - Internationalization
 - Any feature that doesn't directly serve the top 3 learning goals without also advancing goals 4–6
-
-## Weekly cadence
-
-- **Monday:** review previous week's exit criteria, plan the week's PRs
-- **Wed/Thu:** mid-week checkpoint — on track or sliding?
-- **Friday:** tag the week's work, update this doc if scope shifted, update decision log if decisions changed
 
 ## Slip policy
 

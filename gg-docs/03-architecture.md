@@ -15,8 +15,8 @@
 ```mermaid
 graph TB
     Browser([Browser])
-    BFF["Next.js BFF\n(docker-compose)"]
-    Identity["Keycloak\n(Phase 2)"]
+    BFF["Next.js apps\n(store and admin)"]
+    Identity["Keycloak"]
     Catalog["Catalog Service\n(Go)"]
     Orders["Orders Service\n(Java)"]
     Inventory["Inventory Service\n(Go)"]
@@ -36,11 +36,15 @@ graph TB
     BFF -- OIDC --> Identity
     BFF -- REST --> Catalog
     BFF -- REST --> Orders
+    BFF -- "REST (admin)" --> Inventory
     BFF --> Redis
     Catalog --> CatalogDB
     Orders --> OrdersDB
+    Orders -- REST --> Catalog
     Orders -- REST --> Inventory
     Orders -- HTTPS --> Stripe
+    Stripe -- webhook --> Orders
+    Browser -- "card form" --> Stripe
     Inventory --> InventoryDB
 
     Orders -- outbox poller --> Kafka
@@ -54,56 +58,55 @@ graph TB
     BFF -. OTel .-> OTel
     OTel --> Tempo
     OTel --> Loki
-    Prometheus -- scrape --> Catalog
-    Prometheus -- scrape --> Orders
-    Prometheus -- scrape --> Inventory
+    OTel --> Prometheus
     Tempo --> Grafana
     Prometheus --> Grafana
     Loki --> Grafana
 ```
 
-## Services (MVP)
+## Services
 
 ### Catalog (Go)
-**Owns:** Products, categories. **Reads:** nothing external. **Writes:** its own DB only.
+**Owns:** Products, categories, product images. **Reads:** nothing external. **Writes:** its own DB only.
 
 **APIs (REST):**
-- `GET /products` — list products with filter and pagination
-- `GET /products/{id}` — get product by ID
-- `GET /products?ids=...` — get products by IDs (used by Orders for price snapshot)
-- `GET /categories` — list categories
+- `GET /v1/products` — list products, by category and in pages
+- `GET /v1/products/{id}`, `GET /v1/products/slug/{slug}` — one product (Orders reads prices here)
+- `GET /v1/categories` — list categories
+- Admin role only: create, change and delete products and images; `GET /admin/audit`
 
 **Internal:**
-- Seed script for initial product data
-- Image upload goes through a signed S3 URL, Catalog records the S3 key
-
-**Scaling:** Stateless, horizontally scalable. Read replicas for the DB if needed.
+- The product data is seeded by a migration
+- Images are uploaded to Catalog, which stores and serves them from a local folder
 
 ### Orders (Java/Spring)
-**Owns:** Orders, the saga state machine, Stripe integration (MVP). **Reads:** nothing external via DB. **Writes:** its own DB + outbox.
+**Owns:** Orders, the saga state machine, Stripe integration. **Reads:** nothing external via DB. **Writes:** its own DB + outbox.
 
 **APIs (REST):**
 - `POST /orders` — create order (with idempotency key)
 - `GET /orders/{id}` — get order by ID
-- `GET /orders?user_id=...` — list orders for a user
+- `GET /orders` — list the signed-in user's orders
+- `POST /webhooks/stripe` — Stripe's webhook, checked by signature
+- Admin role only, under `/admin`: list orders and their totals, cancel an order, read the audit log
 
 **Internal components:**
 - Saga orchestrator (Spring `@Service` with explicit state machine)
 - Outbox publisher (scheduled task, reads unpublished outbox rows, publishes to Kafka, marks published)
-- Event consumer (Kafka consumer group for `PaymentCaptured`, `PaymentFailed`)
-- Stripe client (webhooks land on `POST /webhooks/stripe` in Orders service)
-- Sweeper (scheduled): cancels orders stuck in PENDING, resolves stuck PAYING via Stripe query
+- Event consumer for `inventory.stock-reserved`, as a notification only (ADR-018)
+- Stripe client. Payment and refund results arrive by webhook, not by Kafka
+- Cancellation service: refunds a confirmed order and returns its stock (ADR-023)
+- Recovery worker (scheduled): resumes unfinished orders and asks Stripe about stuck ones
 
-**Why Java here:** Spring's transaction management, strong typing for money (`BigDecimal`, not `double`), and the mature Stripe SDK outweigh the overhead for this transactional core.
+**Why Java here:** Spring's transaction management, and the mature Stripe SDK outweigh the overhead for this transactional core.
 
 ### Inventory (Go)
 **Owns:** Stock levels and reservations.
 
 **APIs (REST):**
-- `GET /stock/{product_id}` — get available stock
-- `POST /reservations` — reserve stock (with idempotency key)
-- `POST /reservations/{id}/commit` — commit reservation
-- `POST /reservations/{id}/release` — release reservation
+- `GET /v1/stock/{product_id}` — get available stock
+- `POST /v1/reservations` — reserve stock (with idempotency key)
+- `POST /v1/reservations/{id}/commit`, `POST /v1/reservations/{id}/release` — commit or release one
+- Admin role only, under `/admin`: list stock, restock a product, read the audit log
 
 **Internal components:**
 - Event consumer for `OrderConfirmed` (commit), `OrderFailed` (release) and `OrderCancelled` (return committed stock)
@@ -118,13 +121,12 @@ graph TB
 Use when the caller needs an immediate answer and the callee is expected to be available.
 
 - Orders → Catalog: fetch authoritative prices during order creation.
-- Orders → Inventory: reserve stock, commit, release.
+- Orders → Inventory: reserve stock. Commit and release go through Kafka (ADR-018).
 - BFF → any service: for request-scoped reads and writes.
 
 **Rules:**
-- Timeouts on every call (`context.WithDeadline`).
+- Timeouts on every call. Orders' calls to Catalog and Inventory don't have them yet ([B6](./11-code-health.md)).
 - Retries with exponential backoff ONLY on idempotent operations (GET, PUT).
-- Circuit breaker pattern via middleware.
 - Trace context propagated in HTTP headers (W3C TraceContext).
 
 ### Asynchronous (Kafka)
@@ -132,20 +134,21 @@ Use when the caller needs an immediate answer and the callee is expected to be a
 Use when the producer shouldn't block on the consumer, or when multiple consumers need to react.
 
 **Topics:**
-- `orders.order-created` — `OrderPlaced`, `OrderConfirmed`, `OrderFailed`, `OrderCancelled`
-- `orders.order-cancelled` — compensation events
-- `inventory.stock-reserved` — `StockReserved`, `StockReleased`, `StockCommitted`, `StockDepleted`
-- `inventory.stock-released` — reservation releases
-- `catalog.product-updated` — product price / stock changes
+- `orders.order-created` — `OrderPlaced`, `OrderConfirmed`, `OrderFailed`, `OrderCancelled`. Read by Inventory
+- `orders.order-cancelled` — created, but unused
+- `inventory.stock-reserved` — `StockReserved`, `StockCommitted`. Read by Orders as a notification
+- `inventory.stock-released` — `StockReleased`, `StockExpired`, `StockReturned`, `StockRestocked`. Nobody reads it yet
+
+Catalog publishes no events. Topics are created by the `kafka-init` container, never automatically.
 
 **Consumer groups:** One consumer group per service per topic. Dead-letter handling via a separate `*.dlq` topic after N retries.
 
-**Envelope:** Every event carries `event_id`, `event_type`, `version`, `occurred_at`, `trace_id`, `idempotency_key`, `payload`.
+**Envelope:** Every event carries `event_id`, `event_type`, `version`, `aggregate_type`, `aggregate_id`, `occurred_at`, `trace_id` and `payload`. The Kafka key is `aggregate_id`, so events about the same order stay in order.
 
 **Consumer rules:**
 - Consumers must be idempotent (use `event_id` as dedup key).
 - Long-running work happens in background threads, not in the consumer callback.
-- Poison messages go to DLQ after N retries; alert fires.
+- Messages that still fail after 3 retries go to the dead-letter topic. Nothing watches it yet: that is the first Phase 4 feature.
 
 ## Transactional outbox pattern
 
@@ -222,7 +225,7 @@ Orders is the orchestrator; Inventory and Payments are participants.
 
 **State persistence:** Saga state lives in the Orders table itself (not a separate state table for MVP). Each step's completion flips a status column within a transaction.
 
-**Recovery:** On service start, a recovery worker scans orders in non-terminal states older than N seconds and resumes. Each step is idempotent so replays are safe.
+**Recovery:** At startup and every minute, a recovery worker scans unfinished orders and resumes them. Each step is idempotent so replays are safe. The scan has no minimum age yet, so it can pick up a checkout that is still running ([B4](./11-code-health.md)).
 
 ### Recovery & reconciliation in practice (Milestone D3)
 
@@ -238,8 +241,8 @@ at startup). Loads ids of orders in `{PENDING, RESERVING, PAYING}` and calls
   idempotent (Stripe key `order-<id>-pi`), so resuming never double-reserves or
   double-charges.
 - `PAYING` with a PaymentIntent → **reconcile against Stripe** (`PaymentIntent.retrieve`):
-  `succeeded` → confirm, `canceled`/`requires_payment_method` → fail, anything still
-  in-flight (`processing`, `requires_action`) → leave for the next scan. This is the
+  `succeeded` → confirm, `canceled` → fail, anything else → leave for the next scan. That
+  includes a declined card (`requires_payment_method`): only the webhook fails those (ADR-027). This is the
   deliberate **exception to "the webhook is the authority" (ADR-020)**: a *missed* webhook
   is recovered by polling, but polling is the fallback, not the primary path. One failing
   order never blocks the others; a Stripe error just retries next scan.
@@ -254,20 +257,20 @@ order's saga concurrently committed/released is skipped (`ErrInvalidTransition`)
 is *legitimately* still `PAYING` (e.g. a very slow webhook), after which a late success
 would confirm an order whose stock was already returned. This is bounded, not eliminated,
 by ordering the two timers: the **TTL is generous (15 min)** while the **recovery scan is
-frequent (≈1 min)**, so a stuck `PAYING` order is almost always reconciled to a terminal
-state well before its reservation ages out. A future hardening (out of D3 scope) is for
-Orders to consume `StockExpired` and fail the matching order, closing the window entirely.
+frequent (≈1 min)**. That covers a missed webhook, but not a customer who simply pays late:
+after 15 minutes the stock is back on sale and the order can still be confirmed. This is bug
+[B1](./11-code-health.md), and it is planned before Phase 4.
 
 ## Data ownership summary
 
 | Data | Owner | Shared via |
 |---|---|---|
 | Products, prices | Catalog | REST read API |
-| Users, credentials | Keycloak/Cognito | OIDC / JWT |
+| Users, credentials | Keycloak | OIDC / JWT |
 | Cart | BFF (Redis) | Session cookie |
 | Orders | Orders | REST read API + events |
 | Stock, reservations | Inventory | REST read API + events |
-| Payment intents | Orders (MVP) | — |
+| Payment intents | Orders | — |
 
 ## Deployment topology (docker-compose)
 
@@ -289,9 +292,12 @@ All services run in a single `docker-compose` network. Service discovery via con
 | tempo | 3200 | traces |
 | grafana | 3001 | dashboards (admin/admin on first start) |
 | catalog service | 8080 | REST |
-| orders service | 8081 | REST |
+| orders service | 8083 | REST |
 | inventory service | 8082 | REST |
-| storefront (Next.js) | 3000 | BFF + UI |
+| keycloak | 8081 | login and its admin console |
+| pgweb | 8091 | database browser |
+| storefront (Next.js) | 3000 | store |
+| admin (Next.js) | 3002 | admin console |
 
 ## Observability architecture
 
@@ -321,26 +327,25 @@ Grafana can't save over them. To change one, edit it in Grafana, export the JSON
 - No PII in logs.
 
 ### Alerting
-- Alertmanager → Slack webhook (Phase 4).
-- Rules: high error rate (>1% for 5m), saga failure spike, DLQ non-empty, high p95 latency.
+None yet: it is the first Phase 4 feature. Planned rules: high error rate, a spike in failed
+checkouts, messages in a dead-letter topic, slow requests.
 
 ## Security architecture
 
 - All service-to-service calls on the docker-compose internal network.
-- Ingress is handled by the Next.js BFF; no external load balancer in MVP.
-- JWTs validated at the BFF; downstream services trust `x-user-id` / `x-user-roles` headers from the BFF.
-- Secrets managed via `.env.local` files (gitignored); never committed.
+- The browser only talks to the Next.js apps, Stripe, and Catalog for product images.
+- The Next.js apps check the session; the services trust the `X-User-Id` and `X-User-Roles` headers they send, so the services must never be reachable from outside.
+- Secrets live in `gg-local/.env` (gitignored); never committed.
 - Database passwords are static in the local dev compose stack (postgres/postgres); acceptable for local-only dev.
-- Dependency scanning via GitHub Dependabot + Trivy in CI for container images.
+- There is no automatic dependency or image scanning yet.
 
 ## Failure modes considered
 
 | Failure | Mitigation |
 |---|---|
-| Service container crashes | docker-compose `restart: unless-stopped`; saga resumes on next poll |
-| Database connection exhausted | HikariCP / pgbouncer limits |
+| Service container crashes | The saga resumes when it is started again. Compose has no restart policy yet |
+| Database connections run out | Connection pool limits in each service |
 | Stripe API slow | Timeout + async webhook reconciliation |
 | Kafka publish fails after DB commit | Outbox retries publish |
 | Duplicate event delivery | Consumer idempotency via `event_id` dedup |
-| Reservation commit happens but release event is lost | Sweeper resolves via state reconciliation (Phase 2 refinement) |
-| Clock skew across services | All timestamps from DB or with explicit source annotation |
+| A terminal order event is lost | Not covered: a paid order can lose its stock ([B2](./11-code-health.md)) |

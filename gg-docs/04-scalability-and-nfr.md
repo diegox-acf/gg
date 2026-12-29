@@ -1,140 +1,66 @@
 # 04 — Scalability and Non-Functional Requirements
 
-> **Context:** This is a learning project, not a production system serving millions. The scalability targets below are **learning targets** — enough to exercise the patterns, not enough to claim production readiness. We'll load-test to these numbers to validate our designs.
+This is a learning project, so the numbers below are **targets for load tests**, chosen to put the
+design under stress. None has been measured yet: that is the k6 feature of
+[Phase 4](./05-roadmap.md). Everything runs in Docker Compose on one computer (ADR-013). Scaling out,
+high availability and cloud costs belong to the later AWS phase.
 
-## Load targets (MVP)
+## Load targets
 
 | Metric | Target | Notes |
 |---|---|---|
-| Steady-state RPS | 100 req/s across storefront | Browse + API traffic |
-| Peak RPS | 500 req/s for 5 minutes | Simulated flash sale |
-| Concurrent shoppers | 1,000 | Mix of browsers and checkouts |
-| Checkouts per minute | 50 sustained, 200 peak | Where the saga gets exercised |
-| Catalog size | 500 products | Plenty to test pagination and search |
-| Order history per user | 100 orders max in test data | |
+| Steady requests | 100 per second | Browsing and API traffic |
+| Peak requests | 500 per second for 5 minutes | Simulated flash sale |
+| Shoppers at once | 1,000 | Browsing and checking out |
+| Checkouts | 50 per minute, 200 at peak | Where the saga is exercised |
+| Catalog size | 500 products | About 350 are seeded |
 
-These aren't business ambitions. They're **load test targets** that force the architecture to actually work under stress.
+One computer runs the load generator and the whole stack, so the first load test may show that these
+need adjusting. Change them here, with the reason.
 
-## Latency budgets (p95)
+## Latency targets (95th percentile)
 
-| Operation | Budget | Breakdown |
+| Operation | Target |
+|---|---|
+| Product list page | 400 ms |
+| Product page | 300 ms |
+| Add to cart | 150 ms |
+| Create an order | 2 s |
+| Full checkout, including Stripe | 5 s |
+| A trace shows up in Grafana | 30 s |
+
+## Where state lives
+
+| Store | Holds | If it is lost |
 |---|---|---|
-| Product list page (SSR) | 400ms | 200ms catalog + 100ms render + 100ms network |
-| Product detail page (SSR) | 300ms | 150ms catalog + 100ms render + 50ms network |
-| Add to cart | 150ms | 100ms Redis + 50ms overhead |
-| Create order (saga start) | 2s | DB writes + REST calls, generous |
-| Full checkout (to confirmation) | 5s | Includes Stripe roundtrip |
-| Trace ingest to visible in Grafana | 30s | Acceptable for a learning setup |
+| Postgres | Orders, stock, products | Data loss |
+| Redis | Carts | Customers lose their carts. It has no volume, so this happens when its container is recreated |
+| Kafka | Events on their way | Unpublished events are still in the outbox; published but unread ones are lost |
+| Docker volume | Product images | Copied again by `make up` |
 
-## Availability targets
+The services keep no state of their own, so more than one copy could run. The outbox pollers already
+allow it (`FOR UPDATE SKIP LOCKED`).
 
-| Tier | Target | Why |
+## Handling failures
+
+| Concern | Today | Missing |
 |---|---|---|
-| Storefront (read path) | 99.9% | User-facing |
-| Checkout (write path) | 99.5% | Fewer nines acceptable for learning env |
-| Admin/ops | best effort | No target; we're the only operator |
+| A crash during checkout | A recovery scan resumes unfinished orders every minute | Expiry of unpaid orders |
+| Oversold stock | Optimistic locking on each stock row | — |
+| Duplicate events | Consumers skip event ids they have seen | — |
+| Events that can't be processed | Retried, then sent to a dead-letter topic | Nobody watches those topics |
+| Slow services | The Next.js apps stop waiting for a service after a few seconds | Timeouts on calls from Orders to Catalog and Inventory, and to Keycloak |
+| Catalog is down | The store shows sample products | A clear "unavailable" message |
+| Rate limiting, circuit breakers | None | Decide in a spec if load tests show the need |
 
-Multi-region DR is explicitly not in scope. Single region with multi-AZ for RDS is our ceiling.
+The missing parts are in [code health](./11-code-health.md) and planned in the [roadmap](./05-roadmap.md).
 
-## Scaling strategy per layer
-
-### Frontend (Next.js BFF)
-- **Horizontal scaling** via Kubernetes HPA on CPU (70% target) and request rate.
-- **Caching:** CloudFront in front of static assets. Server-rendered pages cached for 60s for guest traffic, bypassed for authenticated users.
-- **Starting replicas:** 2. HPA min 2, max 10.
-
-### Catalog
-- **Horizontal scaling** via HPA. Stateless, scales linearly.
-- **Read replicas** on Postgres if reads ever dominate (not needed initially).
-- **Caching:** In-memory LRU in the service for hot product lookups (invalidated on product updates via event).
-- **Starting replicas:** 2. HPA min 2, max 8.
-
-### Orders
-- **Horizontal scaling:** Yes, but the saga orchestrator needs careful handling. Each order's saga is pinned to whatever replica picks it up from the DB (no cross-replica coordination needed — state is in the DB).
-- **Database connection pool** is the constraint to watch; tune HikariCP carefully.
-- **Starting replicas:** 2. HPA min 2, max 6.
-
-### Inventory
-- **Horizontal scaling** via HPA.
-- **Hot row contention:** Popular products can have their stock row hammered during flash sales. Mitigation: optimistic locking with retry; Phase 2 consideration is moving to a reservation-counter pattern with eventual reconciliation for truly hot SKUs.
-- **Starting replicas:** 2. HPA min 2, max 6.
-
-### Redis (Cart)
-- **Vertical scaling** first. A single r6g.large handles all MVP load comfortably.
-- **Cluster mode** deferred; single node with replica for HA.
-
-### Postgres (RDS)
-- **Vertical scaling** first (t4g.medium → r6g.large as needed).
-- **Multi-AZ** for failover.
-- **Read replicas** only if a specific read pattern demands it.
-- **Connection pooling** via pgbouncer sidecar if connection count becomes a problem.
-
-## Stateless vs stateful
-
-All application services are stateless. State lives in:
-- Postgres (durable transactional state)
-- Redis (ephemeral session state, safe to lose)
-- Kafka (in-flight messages, committed offsets)
-- Local filesystem (images — MinIO in Phase 2)
-
-This means: container restarts are safe, and the saga resumes from its last committed state.
-
-## Event-driven back pressure
-
-- Kafka consumer lag is a monitored metric. Alert fires when consumer lag exceeds 1000 messages.
-- DLQ topic messages trigger immediate alert; never ignored.
-
-## Rate limiting
-
-- BFF: Next.js middleware rate limits per-IP.
-- Service-level: Each service has a simple token bucket for inbound calls.
-- Stripe: Stripe enforces its own rate limits; we respect their retry-after headers.
-
-## Failure isolation
-
-- **Bulkhead pattern:** Per-service connection pools prevent one slow dependency from exhausting resources.
-- **Timeouts:** Every external call has an explicit timeout. No unbounded waits.
-- **Circuit breakers:** HTTP client middleware opens on error thresholds.
-- **Graceful degradation:** If Catalog is down, cart and order history still work; only new browsing fails. If Inventory is down, checkout fails but browsing works.
-
-## Capacity planning (ballpark)
-
-Per 100 req/s steady state, expected resource footprint:
-
-| Service | Replicas | CPU / replica | Memory / replica |
-|---|---|---|---|
-| BFF | 2 | 250m | 512Mi |
-| Catalog | 2 | 200m | 256Mi |
-| Orders | 2 | 500m | 1Gi (JVM) |
-| Inventory | 2 | 200m | 256Mi |
-| Keycloak | 1 | 500m | 1Gi (JVM) |
-| Observability stack | — | ~2 CPU | ~4Gi |
-
-Total cluster minimum: roughly 4 vCPU and 8GiB for apps + 2 vCPU and 4GiB for platform. A 3-node m6g.large cluster comfortably fits this with headroom.
-
-## Cost awareness
-
-Scaling decisions must consider cost. The learning-env target is to stay under **~$200/month** running 24/7, assuming we use:
-
-- Spot instances for non-critical node groups
-- t4g / r6g instances (Graviton = cheaper)
-- Single NAT gateway
-- Small RDS instances with gp3 storage
-- CloudWatch Logs retention at 7 days
-- Delete load test environments after use
-
-Idle-at-night scripts (scale cluster to zero overnight) are tracked as a Phase 0 stretch goal.
-
-## Non-functional requirements summary
+## Requirements
 
 | Category | Requirement |
 |---|---|
-| **Performance** | See latency budgets above |
-| **Scalability** | Horizontal scaling via HPA; stateless services; DB-backed state |
-| **Availability** | 99.5% for write path, 99.9% for read path (learning targets) |
-| **Durability** | RDS multi-AZ, S3 for object storage, outbox pattern for events |
-| **Security** | TLS everywhere externally, private subnets, IRSA, Secrets Manager, least-privilege IAM |
-| **Observability** | 100% trace sampling in dev; structured logs with trace_id; RED metrics on every service |
-| **Maintainability** | Clear service boundaries, REST contracts, ADRs for decisions |
-| **Cost** | < $200/month for 24/7 learning env |
-| **Developer experience** | Full local stack runnable via `docker compose up`; kind for local K8s |
+| **Correctness** | No overselling, no double charges, no order stuck without an outcome |
+| **Durability** | Every event is written to the outbox with the change it describes |
+| **Observability** | All requests are traced; logs carry the trace id; request rate, errors and latency for every service |
+| **Maintainability** | Clear service boundaries; an ADR for every important decision |
+| **Developer experience** | The full stack starts with `make up` |

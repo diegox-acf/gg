@@ -7,20 +7,20 @@ The platform sells gaming PC components and peripherals. The domain divides into
 | Bounded context | Service (MVP) | Responsibilities |
 |---|---|---|
 | Catalog | Catalog | Products, categories, specs, images, prices |
-| Identity | Keycloak/Cognito (managed) | Users, credentials, JWT issuance |
+| Identity | Keycloak | Users, credentials, JWT issuance |
 | Cart | Next.js BFF + Redis | Session carts, pricing summary |
 | Ordering | Orders | Order lifecycle, saga orchestration |
 | Stock | Inventory | Stock levels, reservations, commits, releases |
-| Payments | Orders (in MVP) / Payments (Phase 2) | Stripe integration, capture, refunds |
+| Payments | Orders | Stripe integration, capture, refunds |
 
 Later bounded contexts (Notifications, Search, Reviews, Recommendations) are deferred.
 
 ## Domain entities (MVP)
 
-Full column-level schema is in `docs/09-data-model.md`. This section is the conceptual summary.
+Full column-level schema is in [09](./09-data-model.md). This section is the conceptual summary.
 
 ### Product
-Owned by Catalog (`gg_catalog`). Holds SKU, name, brand, category, specs (JSONB), price in cents, and a denormalised `stock_status` display hint updated by Inventory events.
+Owned by Catalog (`gg_catalog`). Holds SKU, name, brand, category, specs (JSONB), price in cents, and a `stock_status` display hint. The hint is seeded or set by an admin: Inventory does not update it.
 
 ### Category
 Owned by Catalog. Single-level tree. ID is a slug string (`'gpus'`, `'cpus'`).
@@ -31,23 +31,24 @@ Owned by Identity (Keycloak — external). Services never store user credentials
 ### Cart
 Lives in Redis. Not a database table. Keyed by session ID (guest) or user ID (authenticated).
 - Value: `[{product_id, quantity, unit_price_cents_at_add_time}]`
-- TTL: 7 days (guest), 30 days (authenticated)
+- TTL: 7 days (guest), 90 days (authenticated)
 
 ### Order
-Owned by Orders (`gg_orders`). Status machine: `PENDING → RESERVING → PAYING → CONFIRMED / FAILED`. Price snapshot and shipping address are stored at creation time and never mutated. Companion tables: `order_line_items`, `outbox`, `payment_events`, `idempotency_keys`.
+Owned by Orders (`gg_orders`). Status machine: `PENDING → RESERVING → PAYING → CONFIRMED / FAILED`, then `CONFIRMED → REFUNDING → CANCELLED` if an admin cancels it (ADR-023). Price snapshot and shipping address are stored at creation time and never mutated. Companion tables: `order_line_items`, `outbox`, `payment_events`, `idempotency_keys`.
 
 ### Stock / Reservation
 Owned by Inventory (`gg_inventory`). `stock` holds available/reserved counts with an optimistic-lock `version` column. `reservations` holds per-order-per-product reservations with a 15-minute TTL. Companion table: `outbox`.
 
 ### Payment
-Phase 2 entity. In MVP, payment state is tracked via `orders.payment_intent_id` and the `payment_events` audit table (one row per Stripe webhook received).
+Not an entity of its own. Payment state is tracked via `orders.payment_intent_id` and the `payment_events` audit table (one row per Stripe webhook received).
 
 ## Actors
 
 - **Guest** — unauthenticated visitor, can browse and add to cart
 - **Shopper** — authenticated user, can check out
 - **System** — background processes (saga orchestrator, outbox publisher, reservation expiry)
-- **Operator** — you, via Grafana; no direct UI
+- **Admin** — manages products and stock, cancels and refunds orders, in the admin console
+- **Operator** — you, via Grafana
 
 ## Use cases (MVP)
 
@@ -58,14 +59,14 @@ Phase 2 entity. In MVP, payment state is tracked via `orders.payment_intent_id` 
 2. User navigates to category; paginated product list loads.
 3. User opens product detail page; Next.js renders full specs and image gallery.
 
-**Non-functional:** Product list should render server-side in <300ms p95. Cacheable at the CDN level for guest traffic.
+**Non-functional:** Product list should render server-side within the target in [04](./04-scalability-and-nfr.md).
 
 ### UC-02: Register and log in
 **Actor:** Guest → Shopper.
 **Flow:**
-1. User clicks "Sign up"; redirected to Keycloak/Cognito hosted UI.
-2. User completes registration; redirected back with OIDC code.
-3. Next.js BFF exchanges code for tokens; sets HTTP-only session cookie.
+1. User fills in our own sign-up form; the storefront creates the account in Keycloak.
+2. User signs in with our own form; the storefront exchanges the credentials for tokens at Keycloak (ADR-017).
+3. The storefront sets an HTTP-only session cookie. The browser never sees the tokens.
 
 **Out of scope for MVP:** Social login, MFA, email verification (rely on IdP defaults).
 
@@ -73,7 +74,7 @@ Phase 2 entity. In MVP, payment state is tracked via `orders.payment_intent_id` 
 **Actor:** Guest or Shopper.
 **Flow:**
 1. User clicks "Add to cart" on product page.
-2. Next.js route handler fetches product from Catalog (for current price), updates Redis cart.
+2. A Server Action fetches the product from Catalog (for current price), updates Redis cart.
 3. Cart badge updates.
 
 **Edge cases:**
@@ -102,7 +103,8 @@ Standard. Quantity changes recompute line totals client-side; authoritative pric
    a. For each line item: decrement available, increment reserved, insert reservation row with 15min expiry.
    b. Returns reservation_id.
 8. Orders transitions to PAYING.
-9. Orders calls Stripe PaymentIntent create + confirm (with idempotency key = order_id).
+9. Orders creates a Stripe PaymentIntent (idempotency key from the order id) and returns its client
+   secret. The browser confirms the card with Stripe Elements (ADR-021).
 10. Stripe webhook fires → `POST /webhooks/stripe` in Orders service.
 11. On payment_intent.succeeded:
     a. Orders transitions to CONFIRMED, writes outbox event OrderConfirmed.
@@ -129,7 +131,6 @@ sequenceDiagram
     Catalog-->>Orders: products[]
 
     Orders->>Orders: write Order(PENDING) + outbox in one transaction
-    Orders-->>BFF: order_id
 
     Note over Orders: Outbox poller publishes OrderPlaced → Kafka
     Note over Orders: Saga transitions → RESERVING
@@ -140,8 +141,11 @@ sequenceDiagram
 
     Note over Orders: Saga transitions → PAYING
 
-    Orders->>Stripe: CreatePaymentIntent + confirm (idempotency_key = order_id)
-    Stripe-->>Orders: payment_intent (processing)
+    Orders->>Stripe: create PaymentIntent (idempotency key from the order id)
+    Stripe-->>Orders: client_secret
+    Orders-->>BFF: order + client_secret
+    BFF-->>Shopper: card form
+    Shopper->>Stripe: confirm the card (Stripe Elements)
 
     Stripe->>Orders: payment_intent.succeeded webhook (POST /webhooks/stripe)
 
@@ -158,7 +162,7 @@ sequenceDiagram
 ### UC-06: Checkout — failure paths (compensations)
 
 **Insufficient stock:**
-- Inventory.Reserve returns FAILED_PRECONDITION for specific items.
+- Inventory answers 409.
 - Orders transitions to FAILED, no payment attempted, no compensation needed (reservation never succeeded).
 - User sees "One or more items are no longer available" with updated cart state.
 
@@ -170,20 +174,20 @@ sequenceDiagram
 
 **Service crash mid-saga:**
 - Orders row persists with intermediate status (e.g. RESERVING).
-- On service restart, saga recovery worker scans orders in non-terminal states older than N seconds, resumes based on idempotent step markers.
+- A recovery worker scans unfinished orders at startup and every minute, and resumes them. Each step is idempotent.
 - Reservations have 15-minute TTL; expired reservations are auto-released by a sweeper.
 
 **Stripe webhook never arrives:**
-- Orders has a watchdog: orders in PAYING > 10 minutes trigger a Stripe API query to resolve final state.
+- The same scan asks Stripe about every order in PAYING. An order nobody pays stays PAYING: that is a known bug ([B1](./11-code-health.md)).
 
 ### UC-07: Order confirmation and tracking (MVP-lite)
 - Confirmation page shown after successful checkout.
 - User can view past orders on `/account/orders` (Orders.ListOrders by user_id).
 - Order detail page shows status and line items.
-- Email is NOT sent in MVP — only logged. Phase 2 adds Notifications service.
+- No email is sent.
 
 ### UC-08: Operator observability workflow
-- Operator gets Slack alert for elevated saga failure rate.
+- Operator gets an alert for a high saga failure rate (alerts are planned in Phase 4; until then, the dashboards show it).
 - Opens Grafana dashboard, filters to affected service.
 - Drills into traces by trace_id; sees the full distributed flow.
 - Cross-references logs by trace_id.
@@ -195,12 +199,11 @@ This is the "observability is the only debugging tool" experience we're building
 
 - Prices are snapshotted into the Order at creation time. Catalog price changes after order creation do not affect the order.
 - Stock reservations expire after 15 minutes if not committed or released.
-- Orders in PENDING for > 30 minutes are auto-cancelled by a sweeper.
-- An order cannot be modified after CONFIRMED in MVP (no edits, no cancellations post-confirmation). Refunds are Phase 2.
+- A customer can't change an order. An admin can cancel a CONFIRMED order, which refunds it in full and returns the stock (ADR-023).
 - Currency is USD everywhere.
 - Tax is a flat 8% added at checkout (hardcoded).
 - Shipping is a flat $9.99 (hardcoded).
-- Idempotency: every mutating API accepts an `Idempotency-Key` header. Same key within 24 hours returns the cached response.
+- Creating an order and reserving stock accept an `Idempotency-Key` header: the same key returns the same order or reservation. Restocking doesn't yet ([code health](./11-code-health.md)).
 
 ## State diagrams
 
@@ -210,17 +213,20 @@ This is the "observability is the only debugging tool" experience we're building
 stateDiagram-v2
     [*] --> PENDING : CreateOrder
     PENDING --> RESERVING : saga start
-    PENDING --> FAILED : timeout (30 min sweeper)
     RESERVING --> PAYING : inventory reserved
     RESERVING --> FAILED : insufficient stock
     PAYING --> CONFIRMED : payment captured
-    PAYING --> FAILED : payment declined / timeout
+    PAYING --> FAILED : payment declined
+    CONFIRMED --> REFUNDING : admin cancels
+    REFUNDING --> CANCELLED : refund succeeded
+    REFUNDING --> CONFIRMED : refund failed
     CONFIRMED --> [*]
     FAILED --> [*]
+    CANCELLED --> [*]
 
     note right of PAYING
-        Watchdog: if stuck > 10 min,
-        query Stripe to resolve state
+        Every minute, a scan asks Stripe
+        about orders still here
     end note
 ```
 
@@ -239,10 +245,8 @@ stateDiagram-v2
     RETURNED --> [*]
 ```
 
-## Open domain questions
+## Settled domain questions
 
-These need a decision before implementation but don't block planning:
-
-1. Guest checkout (buy without registering) — yes or no? *Tentative: no for MVP to reduce surface area.*
-2. Stock oversell tolerance — strict (never oversell) or soft (allow small negative with alert)? *Tentative: strict.*
-3. Order number format — UUID or human-friendly (e.g. `GMR-2026-00042`)? *Tentative: human-friendly.*
+1. Guest checkout: no. Customers sign in to check out.
+2. Overselling: never (optimistic locking on stock).
+3. Order numbers: human-friendly, `GMR-2026-00042`.

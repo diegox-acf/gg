@@ -1,6 +1,6 @@
 # 09 — Data Model
 
-Complete schema reference for all three service databases. This is the MVP-sealed definition — no changes without a superseding note here.
+Schema reference for the three service databases. The migrations are the truth: update this page in the same pull request as a new one.
 
 ## Conventions
 
@@ -55,9 +55,25 @@ CREATE INDEX idx_products_sku         ON products (sku);
 ```
 
 **Notes:**
-- `stock_status` is a denormalised display hint updated by Inventory events. It does not drive reservation logic — Inventory's `stock.available` is authoritative.
+- `stock_status` is a display hint, seeded or set by an admin. Inventory doesn't update it, and it does not drive reservation logic — Inventory's `stock.available` is authoritative.
 - `specs` is free-form JSONB, varying per category (GPUs have VRAM/cores, keyboards have switch type, etc.).
-- No `status (DRAFT/ACTIVE/DISCONTINUED)` column in MVP — product lifecycle management is Phase 2.
+- There is no `status` column (draft, active, discontinued).
+
+### `product_images`
+
+```sql
+CREATE TABLE product_images (
+    id         BIGSERIAL   PRIMARY KEY,
+    product_id BIGINT      NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    key        TEXT        NOT NULL,             -- file name in the image store
+    position   INT         NOT NULL DEFAULT 0,   -- display order
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_product_images_product_id ON product_images (product_id);
+```
+
+**Note:** `key` is not unique: seeded products share image files.
 
 ### `audit_log`
 
@@ -101,7 +117,7 @@ CREATE INDEX idx_audit_log_entity ON audit_log (entity_type, entity_id, id DESC)
 ### `orders`
 
 ```sql
-CREATE TYPE order_status AS VARCHAR(20);  -- plain CHECK is used instead, see below
+CREATE SEQUENCE order_number_seq START 1;  -- the NNNNN in order_number
 
 CREATE TABLE orders (
     id                   BIGSERIAL    PRIMARY KEY,
@@ -185,15 +201,30 @@ CREATE TABLE outbox (
     event_type     VARCHAR(100) NOT NULL,
     -- e.g. 'OrderPlaced', 'OrderConfirmed', 'OrderFailed', 'OrderCancelled'
     topic          VARCHAR(100) NOT NULL,
-    -- e.g. 'orders.order-created', 'orders.order-cancelled'
+    -- always 'orders.order-created' today
     payload        JSONB       NOT NULL,
     trace_id       VARCHAR(32),                    -- OTel W3C trace ID for log correlation
+    traceparent    VARCHAR(55),                    -- lets the publisher continue the same trace
     published_at   TIMESTAMPTZ,                    -- NULL = pending publish
     created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- The poller queries: WHERE published_at IS NULL ORDER BY created_at
 CREATE INDEX idx_outbox_pending ON outbox (created_at) WHERE published_at IS NULL;
+```
+
+### `consumed_events`
+
+Events this service has already processed, so a repeated delivery is skipped (ADR-019).
+Inventory has the same table.
+
+```sql
+CREATE TABLE consumed_events (
+    event_id       UUID         PRIMARY KEY,       -- from the event envelope
+    consumer_group VARCHAR(100) NOT NULL,
+    topic          VARCHAR(100) NOT NULL,
+    processed_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
 ```
 
 ### `payment_events`
@@ -223,6 +254,8 @@ Same structure as Catalog's (ADR-024). Holds cancellation requests and refund ou
 
 ### `idempotency_keys`
 
+Unused: the key of an order is on `orders.idempotency_key`.
+
 ```sql
 CREATE TABLE idempotency_keys (
     id              BIGSERIAL    PRIMARY KEY,
@@ -234,7 +267,6 @@ CREATE TABLE idempotency_keys (
     expires_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW() + INTERVAL '24 hours'
 );
 
--- Cleanup job scans expired keys
 CREATE INDEX idx_idempotency_expires ON idempotency_keys (expires_at);
 ```
 
@@ -302,20 +334,21 @@ CREATE INDEX idx_reservations_expiry  ON reservations (expires_at)
 
 ### `outbox`
 
-Same structure as the Orders outbox.
+Same structure as the Orders outbox. `consumed_events` is also the same as in Orders.
 
 ```sql
 CREATE TABLE outbox (
     id             BIGSERIAL    PRIMARY KEY,
     event_id       UUID         NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     aggregate_type VARCHAR(50)  NOT NULL,        -- 'Reservation'
-    aggregate_id   BIGINT       NOT NULL,        -- reservations.id
+    aggregate_id   BIGINT       NOT NULL,        -- reservations.id, or the product id for restocks
     event_type     VARCHAR(100) NOT NULL,
     -- e.g. 'StockReserved', 'StockReleased', 'StockCommitted', 'StockExpired', 'StockReturned'
     topic          VARCHAR(100) NOT NULL,
     -- e.g. 'inventory.stock-reserved', 'inventory.stock-released'
     payload        JSONB        NOT NULL,
     trace_id       VARCHAR(32),
+    traceparent    VARCHAR(55),
     published_at   TIMESTAMPTZ,
     created_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -345,8 +378,9 @@ Same structure as Catalog's (ADR-024). Holds restocks.
 |---|---|---|---|
 | `orders.order-created` | `OrderPlaced`, `OrderConfirmed`, `OrderFailed`, `OrderCancelled` | Orders outbox poller | Inventory (commit / release / return stock; ignores `OrderPlaced`, since reserve is REST — ADR-018) |
 | `orders.order-cancelled` | — (provisioned, unused) | — | — |
-| `inventory.stock-reserved` | `StockReserved` | Inventory outbox poller | Orders (advance saga to PAYING) |
-| `inventory.stock-released` | `StockReleased`, `StockExpired`, `StockReturned` | Inventory outbox poller | Orders (mark saga FAILED if mid-flight) |
-| `catalog.product-updated` | `ProductUpdated` | Catalog outbox poller | Inventory (sync stock_status hint on products) |
+| `inventory.stock-reserved` | `StockReserved`, `StockCommitted` | Inventory outbox poller | Orders, as a notification: no saga step waits for it (ADR-018) |
+| `inventory.stock-released` | `StockReleased`, `StockExpired`, `StockReturned`, `StockRestocked` | Inventory outbox poller | Nobody yet |
 
-All event payloads carry: `event_id`, `event_type`, `version`, `occurred_at`, `trace_id`, `aggregate_id`, `payload`.
+Catalog has no outbox and publishes no events. Each topic also has a `.dlq` topic for messages that can't be processed.
+
+Every event carries `event_id`, `event_type`, `version`, `aggregate_type`, `aggregate_id`, `occurred_at`, `trace_id` and `payload`.
