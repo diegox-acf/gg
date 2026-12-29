@@ -9,6 +9,7 @@ import {
   type ProductWrite,
   type CatalogStockStatus,
 } from "@/lib/catalog/client";
+import { parsePriceCents } from "@/lib/catalog/price";
 
 // Raw form fields (strings) collected by the product form. Converted + validated here
 // server-side before hitting Catalog. Pages are role-gated by the (admin) layout and
@@ -32,8 +33,8 @@ export interface ProductFormResult {
 }
 
 function toWrite(input: ProductFormInput): ProductWrite | { error: string } {
-  const dollars = Number(input.priceDollars);
-  if (!Number.isFinite(dollars) || dollars < 0) {
+  const priceCents = parsePriceCents(input.priceDollars);
+  if (priceCents === null) {
     return { error: "Enter a valid price (0 or more)." };
   }
   let specs: unknown = {};
@@ -52,7 +53,7 @@ function toWrite(input: ProductFormInput): ProductWrite | { error: string } {
     brand: input.brand.trim(),
     description: input.description,
     category_id: input.categoryId,
-    price_cents: Math.round(dollars * 100),
+    price_cents: priceCents,
     currency: input.currency.trim() || "USD",
     specs,
     stock_status: input.stockStatus as CatalogStockStatus,
