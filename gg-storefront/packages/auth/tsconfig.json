@@ -2,6 +2,8 @@
   "extends": "@gg/typescript-config/react-library.json",
   "compilerOptions": {
     "outDir": "dist",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "strictNullChecks": true,
     "module": "ESNext",
     "moduleResolution": "Bundler"

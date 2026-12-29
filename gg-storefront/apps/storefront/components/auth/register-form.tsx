@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { signIn } from "next-auth/react";
+import { safeRedirectPath } from "@gg/auth/redirect";
 import { Button, Input } from "@gg/ui";
 import { registerAction } from "@/lib/actions/auth";
 
@@ -12,7 +13,7 @@ import { registerAction } from "@/lib/actions/auth";
 export function RegisterForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const callbackUrl = params.get("callbackUrl") ?? params.get("next") ?? "/";
+  const callbackUrl = safeRedirectPath(params.get("callbackUrl") ?? params.get("next"));
 
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
