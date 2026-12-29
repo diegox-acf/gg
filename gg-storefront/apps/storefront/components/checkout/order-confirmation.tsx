@@ -19,7 +19,7 @@ function formatDate(d: Date): string {
 }
 
 const POLL_INTERVAL_MS = 1500;
-const MAX_POLLS = 20; // ~30s — covers webhook lag; after that we say it is still processing
+const GIVE_UP_AFTER_MS = 30_000; // covers webhook lag; after that we say it is still processing
 
 export function OrderConfirmation() {
   const router = useRouter();
@@ -38,7 +38,7 @@ export function OrderConfirmation() {
 
   useEffect(() => {
     if (!order) return;
-    let polls = 0;
+    const giveUpAt = Date.now() + GIVE_UP_AFTER_MS;
     let active = true;
     const tick = async () => {
       // A failed check says nothing about the order, so it counts as "no news yet".
@@ -50,9 +50,8 @@ export function OrderConfirmation() {
         return;
       }
       if (res) setStatus(res.status);
-      polls += 1;
       if (res && (res.status === "CONFIRMED" || res.status === "FAILED")) return; // terminal
-      if (polls < MAX_POLLS) timer = setTimeout(tick, POLL_INTERVAL_MS);
+      if (Date.now() < giveUpAt) timer = setTimeout(tick, POLL_INTERVAL_MS);
       else setGaveUp(true);
     };
     let timer = setTimeout(tick, 0);
