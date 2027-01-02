@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { signIn } from "next-auth/react";
+import { safeRedirectPath } from "@gg/auth/redirect";
 import { Button, Input } from "@gg/ui";
 
 // Container/Presenter: the page (server) owns routing; this client form owns the
@@ -11,7 +12,7 @@ import { Button, Input } from "@gg/ui";
 export function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const callbackUrl = params.get("callbackUrl") ?? params.get("next") ?? "/";
+  const callbackUrl = safeRedirectPath(params.get("callbackUrl") ?? params.get("next"));
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

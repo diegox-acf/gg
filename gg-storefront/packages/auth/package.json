@@ -5,11 +5,13 @@
   "exports": {
     ".": "./src/index.ts",
     "./edge": "./src/edge.ts",
-    "./keycloak": "./src/keycloak.ts"
+    "./keycloak": "./src/keycloak.ts",
+    "./redirect": "./src/redirect.ts"
   },
   "scripts": {
     "lint": "eslint . --max-warnings 0",
-    "check-types": "tsc --noEmit"
+    "check-types": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\""
   },
   "devDependencies": {
     "@gg/eslint-config": "workspace:*",
