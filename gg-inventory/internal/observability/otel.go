@@ -11,7 +11,6 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-	otellogglobal "go.opentelemetry.io/otel/log/global"
 	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -70,7 +69,7 @@ func InitOTel(ctx context.Context, endpoint, serviceName, serviceVersion, enviro
 		sdklog.WithProcessor(sdklog.NewBatchProcessor(logExp)),
 		sdklog.WithResource(res),
 	)
-	otellogglobal.SetLoggerProvider(lp)
+	otel.SetLoggerProvider(lp)
 
 	// Metrics → collector → Prometheus (remote write). otelhttp picks up the
 	// global MeterProvider and emits HTTP server RED metrics automatically.
@@ -90,7 +89,7 @@ func InitOTel(ctx context.Context, endpoint, serviceName, serviceVersion, enviro
 	otel.SetMeterProvider(mp)
 
 	// Go runtime metrics (GC, goroutines, memory) via the global MeterProvider.
-	if err := runtime.Start(runtime.WithMinimumReadMemStatsInterval(15 * time.Second)); err != nil {
+	if err := runtime.Start(runtime.WithMinimumRefreshInterval(15 * time.Second)); err != nil {
 		return nil, fmt.Errorf("otel: start runtime metrics: %w", err)
 	}
 

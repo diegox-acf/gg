@@ -2,7 +2,7 @@
 
 # ── Stage 1: build ─────────────────────────────────────────────────────────
 # The builder runs natively and cross-compiles, so no platform needs emulation.
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
