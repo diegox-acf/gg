@@ -33,6 +33,7 @@ Run from the repo root in bash.
 
 | Task | Command |
 |---|---|
+| First time only: create `gg-local/.env` | `make env` |
 | Start the full stack, rebuilding | `make up` |
 | Stop it and keep the data | `make down` |
 | Check Catalog or Inventory | `cd gg-catalog && go build ./... && go test ./...` |

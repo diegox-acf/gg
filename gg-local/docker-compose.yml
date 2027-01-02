@@ -1,3 +1,6 @@
+# Every port is published on 127.0.0.1 only. The backends trust the identity headers their callers
+# send (ADR-022), and the databases and tools use dev passwords, so nothing here may be reachable
+# from the network.
 services:
 
   # ───────────────────────────────────────────────────────────────
@@ -6,7 +9,7 @@ services:
   postgres-catalog:
     image: postgres:17-alpine
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: gg_catalog
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -22,7 +25,7 @@ services:
   postgres-orders:
     image: postgres:17-alpine
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     environment:
       POSTGRES_DB: gg_orders
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -38,7 +41,7 @@ services:
   postgres-inventory:
     image: postgres:17-alpine
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     environment:
       POSTGRES_DB: gg_inventory
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -54,7 +57,7 @@ services:
   postgres-keycloak:
     image: postgres:17-alpine
     ports:
-      - "5435:5432"
+      - "127.0.0.1:5435:5432"
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: ${KEYCLOAK_DB_USER:-keycloak}
@@ -76,7 +79,7 @@ services:
     image: quay.io/keycloak/keycloak:26.1
     command: ["start-dev", "--import-realm"]
     ports:
-      - "8081:8080"    # 8080 is the catalog service
+      - "127.0.0.1:8081:8080"    # 8080 is the catalog service
     environment:
       # Bootstrap admin (26.x env names; creates the master-realm admin)
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
@@ -101,7 +104,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -114,7 +117,7 @@ services:
   kafka:
     image: apache/kafka:4.2.0
     ports:
-      - "9092:9092"    # PLAINTEXT — host tools and natively-running services
+      - "127.0.0.1:9092:9092"    # PLAINTEXT — host tools and natively-running services
     environment:
       KAFKA_NODE_ID: 0
       KAFKA_PROCESS_ROLES: controller,broker
@@ -171,7 +174,7 @@ services:
   kafka-ui:
     image: provectuslabs/kafka-ui:latest
     ports:
-      - "8090:8080"
+      - "127.0.0.1:8090:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
@@ -190,7 +193,7 @@ services:
   pgweb:
     image: sosedoff/pgweb:latest
     ports:
-      - "8091:8081"
+      - "127.0.0.1:8091:8081"
     command: ["--sessions", "--bookmarks-dir=/bookmarks"]
     volumes:
       - ./pgweb/bookmarks:/bookmarks:ro
@@ -204,7 +207,7 @@ services:
   redis-commander:
     image: rediscommander/redis-commander:latest
     ports:
-      - "8092:8081"
+      - "127.0.0.1:8092:8081"
     environment:
       REDIS_HOSTS: local:redis:6379
     depends_on:
@@ -217,8 +220,8 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
     ports:
-      - "4317:4317"    # OTLP gRPC — all services send here
-      - "4318:4318"    # OTLP HTTP
+      - "127.0.0.1:4317:4317"    # OTLP gRPC — all services send here
+      - "127.0.0.1:4318:4318"    # OTLP HTTP
     volumes:
       - ./otel-collector.yaml:/etc/otel-collector-config.yaml
     command: ["--config=/etc/otel-collector-config.yaml"]
@@ -229,7 +232,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus_data:/prometheus
@@ -241,7 +244,7 @@ services:
   loki:
     image: grafana/loki:latest
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     volumes:
       - ./loki.yaml:/etc/loki/local-config.yaml
     command: -config.file=/etc/loki/local-config.yaml
@@ -255,7 +258,7 @@ services:
     # for local dev.
     user: root
     ports:
-      - "3200:3200"    # HTTP — Grafana datasource endpoint
+      - "127.0.0.1:3200:3200"    # HTTP — Grafana datasource endpoint
     volumes:
       - ./tempo.yaml:/etc/tempo.yaml
       - tempo_data:/tmp/tempo
@@ -264,7 +267,7 @@ services:
   grafana:
     image: grafana/grafana:latest
     ports:
-      - "3001:3000"    # 3000 is reserved for Next.js storefront
+      - "127.0.0.1:3001:3000"    # 3000 is reserved for Next.js storefront
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
@@ -319,7 +322,7 @@ services:
       context: ../gg-catalog
       dockerfile: docker/Dockerfile
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres-catalog:5432/gg_catalog
       IMAGE_STORE_TYPE: local
@@ -339,7 +342,7 @@ services:
       context: ../gg-inventory
       dockerfile: docker/Dockerfile
     ports:
-      - "8082:8082"
+      - "127.0.0.1:8082:8082"
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres-inventory:5432/gg_inventory
       OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4318
@@ -358,7 +361,7 @@ services:
       context: ../gg-orders
       dockerfile: docker/Dockerfile
     ports:
-      - "8083:8083"
+      - "127.0.0.1:8083:8083"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-orders:5432/gg_orders
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
@@ -393,9 +396,9 @@ services:
         # Optional: pass through a pk_test_ key so checkout works (inlined at build).
         NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
-      AUTH_SECRET: ${AUTH_SECRET:-dev-insecure-secret-change-me}
+      AUTH_SECRET: ${AUTH_SECRET:?is missing or empty. Run make env, or set it in gg-local/.env}
       # Server-side calls to Keycloak/services use in-network hostnames.
       KEYCLOAK_ISSUER: http://keycloak:8080/realms/gg
       KEYCLOAK_CLIENT_ID: gg-storefront
@@ -422,9 +425,9 @@ services:
       args:
         APP: admin
     ports:
-      - "3002:3002"
+      - "127.0.0.1:3002:3002"
     environment:
-      AUTH_SECRET: ${AUTH_SECRET:-dev-insecure-secret-change-me}
+      AUTH_SECRET: ${AUTH_SECRET:?is missing or empty. Run make env, or set it in gg-local/.env}
       KEYCLOAK_ISSUER: http://keycloak:8080/realms/gg
       KEYCLOAK_CLIENT_ID: gg-storefront
       KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-gg-storefront-dev-secret}
