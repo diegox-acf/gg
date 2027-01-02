@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import { ChevronRight } from "lucide-react";
 import { Nav } from "@/components/nav/nav";
 import { CategoryProducts } from "@/components/category/category-products";
-import { getCategoryBySlug, getProducts } from "@/lib/catalog/data";
+import { getCategoryBySlug, getCategoryProducts } from "@/lib/catalog/data";
 
 // Per-request rendering against live Catalog data.
 export const dynamic = "force-dynamic";
@@ -34,7 +34,7 @@ export default async function CategoryPage({
   const category = await getCategoryBySlug(slug);
   if (!category) notFound();
 
-  const products = await getProducts({ categorySlug: category.slug });
+  const products = await getCategoryProducts(category.slug);
 
   return (
     <>
