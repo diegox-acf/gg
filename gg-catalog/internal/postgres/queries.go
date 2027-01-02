@@ -88,6 +88,9 @@ ORDER BY position, id`
 const queryDeleteImage = `
 DELETE FROM product_images WHERE id = $1 RETURNING product_id, key`
 
+const queryImageKeyInUse = `
+SELECT EXISTS (SELECT 1 FROM product_images WHERE key = $1)`
+
 const queryInsertAudit = `
 INSERT INTO audit_log (actor_id, actor_email, action, entity_type, entity_id, entity_label, details, trace_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`

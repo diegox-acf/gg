@@ -130,9 +130,12 @@ func (s *Service) DeleteImage(ctx context.Context, actor Actor, id int64) error 
 	if id <= 0 {
 		return fmt.Errorf("invalid image id: %d", id)
 	}
-	key, err := s.repo.DeleteImage(ctx, actor, id)
+	key, inUse, err := s.repo.DeleteImage(ctx, actor, id)
 	if err != nil {
 		return fmt.Errorf("delete image: %w", err)
+	}
+	if inUse {
+		return nil // seeded products share files
 	}
 	_ = s.images.Delete(ctx, key) // best-effort; metadata is authoritative
 	return nil

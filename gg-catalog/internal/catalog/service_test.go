@@ -1,9 +1,11 @@
 package catalog
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -73,4 +75,40 @@ func TestValidateProductWrite(t *testing.T) {
 		_, err := validateProductWrite(in)
 		require.ErrorIs(t, err, ErrInvalidProduct)
 	})
+}
+
+type fakeImageRepo struct {
+	Repository
+	inUse bool
+}
+
+func (f fakeImageRepo) DeleteImage(context.Context, Actor, int64) (string, bool, error) {
+	return "memory1.png", f.inUse, nil
+}
+
+type fakeImageStore struct {
+	ImageStore
+	deleted []string
+}
+
+func (f *fakeImageStore) Delete(_ context.Context, key string) error {
+	f.deleted = append(f.deleted, key)
+	return nil
+}
+
+func TestDeleteImageKeepsAFileOtherProductsUse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inUse bool
+		want  []string
+	}{
+		"shared file stays":   {inUse: true, want: nil},
+		"unused file is gone": {inUse: false, want: []string{"memory1.png"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeImageStore{}
+			svc := NewService(fakeImageRepo{inUse: tc.inUse}, store)
+			require.NoError(t, svc.DeleteImage(context.Background(), Actor{ID: "admin-1"}, 7))
+			assert.Equal(t, tc.want, store.deleted)
+		})
+	}
 }
