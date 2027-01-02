@@ -114,6 +114,8 @@ class CreateOrderIntegrationTest {
     when(catalog.getProduct(1L))
         .thenReturn(new CatalogProduct(1, "SKU-1", "RTX 5090", 10_000, "USD"));
 
+    when(payments.getClientSecret("pi_default")).thenReturn("secret_default");
+
     for (int i = 0; i < 2; i++) {
       mvc.perform(
               post("/orders")
@@ -121,10 +123,35 @@ class CreateOrderIntegrationTest {
                   .header("Idempotency-Key", "int-key-replay")
                   .contentType(MediaType.APPLICATION_JSON)
                   .content(BODY))
-          .andExpect(status().isCreated());
+          .andExpect(status().isCreated())
+          // The customer still has to pay, so the repeat must bring the secret too (ADR-021).
+          .andExpect(jsonPath("$.client_secret").value("secret_default"));
     }
 
     assertThat(orders.findByUserIdOrderByCreatedAtDesc("user-7")).hasSize(1);
+  }
+
+  @Test
+  void anotherUsersIdempotencyKeyDoesNotRevealTheirOrder() throws Exception {
+    when(catalog.getProduct(1L))
+        .thenReturn(new CatalogProduct(1, "SKU-1", "RTX 5090", 10_000, "USD"));
+
+    mvc.perform(
+            post("/orders")
+                .header("X-User-Id", "user-a")
+                .header("Idempotency-Key", "int-key-shared")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(BODY))
+        .andExpect(status().isCreated());
+
+    mvc.perform(
+            post("/orders")
+                .header("X-User-Id", "user-b")
+                .header("Idempotency-Key", "int-key-shared")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(BODY))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.order").doesNotExist());
   }
 
   @Test

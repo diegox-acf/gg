@@ -16,7 +16,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-/** Closing a payment, against a local server that answers the way Stripe documents. */
+/**
+ * Closing and re-reading a payment, against a local server that answers the way Stripe documents.
+ */
 class CancelPaymentTest {
 
   private final StripePaymentGateway gateway =
@@ -54,7 +56,8 @@ class CancelPaymentTest {
           }
           if (body == null) {
             body =
-                "{\"id\": \"pi_1\", \"object\": \"payment_intent\", \"status\": \""
+                "{\"id\": \"pi_1\", \"object\": \"payment_intent\","
+                    + " \"client_secret\": \"pi_1_secret\", \"status\": \""
                     + status
                     + "\"}";
           }
@@ -95,6 +98,12 @@ class CancelPaymentTest {
     status = "succeeded";
 
     assertThat(gateway.cancelPayment("pi_1")).isEqualTo("succeeded");
+  }
+
+  @Test
+  void readsTheSecretOfAnExistingPayment() {
+    assertThat(gateway.getClientSecret("pi_1")).isEqualTo("pi_1_secret");
+    assertThat(requests).containsExactly("GET");
   }
 
   @Test

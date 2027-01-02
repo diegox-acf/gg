@@ -80,6 +80,29 @@ class SagaOrchestratorTest {
   }
 
   @Test
+  void repeatedRequest_whilePaying_returnsTheSameSecret_withoutASecondIntent() {
+    saga.begin(7L);
+    when(payments.getClientSecret("pi_test")).thenReturn("pi_test_secret");
+
+    CheckoutResult repeat = saga.begin(7L);
+
+    assertThat(repeat.status()).isEqualTo(OrderStatus.PAYING);
+    assertThat(repeat.clientSecret()).isEqualTo("pi_test_secret");
+    verify(payments).createPaymentIntent(anyLong(), anyLong(), any(), any()); // once
+  }
+
+  @Test
+  void repeatedRequest_whenStripeIsUnreachable_leavesTheOrderPayable() {
+    saga.begin(7L);
+    when(payments.getClientSecret("pi_test"))
+        .thenThrow(new PaymentGatewayException("timeout", null));
+
+    assertThatThrownBy(() -> saga.begin(7L)).isInstanceOf(PaymentGatewayException.class);
+
+    assertThat(order.getStatus()).isEqualTo(OrderStatus.PAYING);
+  }
+
+  @Test
   void confirmPayment_movesPayingToConfirmed_andEmitsOrderConfirmed() {
     order.setStatus(OrderStatus.PAYING);
 

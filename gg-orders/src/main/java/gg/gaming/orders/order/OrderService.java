@@ -69,14 +69,20 @@ public class OrderService {
    */
   public Order createOrder(CreateOrderCommand cmd) {
     validate(cmd);
+    Order order;
     try {
-      return txTemplate.execute(status -> persist(cmd));
+      order = txTemplate.execute(status -> persist(cmd));
     } catch (DataIntegrityViolationException race) {
       // Lost the idempotency-key race; the persist transaction rolled back. The winner's order
       // is now committed — read it in a new transaction and return it (idempotent result).
-      return txTemplate.execute(
-          status -> orders.findByIdempotencyKey(cmd.idempotencyKey()).orElseThrow(() -> race));
+      order =
+          txTemplate.execute(
+              status -> orders.findByIdempotencyKey(cmd.idempotencyKey()).orElseThrow(() -> race));
     }
+    if (!order.getUserId().equals(cmd.userId())) {
+      throw new InvalidOrderException("idempotency key already used");
+    }
+    return order;
   }
 
   private void validate(CreateOrderCommand cmd) {
