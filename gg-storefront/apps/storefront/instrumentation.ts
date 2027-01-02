@@ -14,5 +14,15 @@ export function register() {
     serviceName: process.env.OTEL_SERVICE_NAME ?? "gg-storefront-bff",
     // Exports OTLP/HTTP to the collector. Honors OTEL_EXPORTER_OTLP_ENDPOINT
     // (set to http://localhost:4318 in dev); the exporter appends /v1/traces.
+    // The trace header only goes to the URLs listed here. Without them, each service starts its
+    // own trace.
+    instrumentationConfig: {
+      fetch: {
+        propagateContextUrls: [
+          process.env.CATALOG_API_URL ?? "http://localhost:8080",
+          process.env.ORDERS_API_URL ?? "http://localhost:8083",
+        ],
+      },
+    },
   });
 }
