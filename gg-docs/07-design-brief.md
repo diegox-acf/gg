@@ -34,7 +34,7 @@ communicate quality and performance without being overwhelming.
 ## Tech context (relevant to design)
 
 - **Framework:** Next.js 15 with App Router and Server Components
-- **Component library:** shadcn/ui (Radix primitives + Tailwind CSS)
+- **Component library:** our own, `@gg/ui` (Tailwind CSS)
 - **Responsive:** Desktop-first but fully responsive; mobile must work
 - **No native mobile app** — web only for MVP
 

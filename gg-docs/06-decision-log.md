@@ -1141,3 +1141,43 @@ nothing in the system said so.
   not. A status would have to be handled everywhere statuses are listed.
 - **Polling the refunds of cancelled orders:** Rejected for now. A refund can fail weeks later, so
   it would mean asking Stripe about every cancelled order for that long.
+
+---
+
+## ADR-029: Spec-driven development with GitHub Spec Kit
+
+**Status:** Accepted
+**Date:** 2026-12-28
+
+**Context:**
+Features were planned in different ways: phase notes in the roadmap, plan files from a plugin, or
+nothing. The docs drifted from the code, and the code health report (`11-code-health.md`) found bugs
+in cases nobody had written down, such as a customer who pays after the stock reservation expired.
+The next features change how the services work together, where such gaps are the most expensive.
+
+**Decision:**
+**New features follow spec-driven development with GitHub Spec Kit**, as in the space-portfolio
+project. The steps are in `12-sdd-workflow.md`.
+
+- Spec Kit is pinned to version 1.5.1. Its files are `.specify/`, `specs/NNN-feature/` and the
+  `speckit-*` skills.
+- `gg-docs/` stays the source of truth. The constitution (`.specify/memory/constitution.md`) turns it
+  into rules that every spec and plan is checked against.
+- The spec, the plan and the finished feature each need Diego's approval.
+- ECC provides reviewers only (Go, Java, TypeScript, React, database, security). They report; they
+  don't change code.
+- Bug fixes, upgrades and doc changes don't need a spec, unless they change how services work together.
+- The old plan files in `docs/superpowers/` are deleted. Their decisions are in ADR-023 and ADR-024.
+
+**Consequences:**
+- What happens when something fails is agreed in writing before any code is written.
+- Every feature costs more reading and three approvals, which is too much for small changes. That is
+  why those are left out.
+- Spec Kit treats tests as optional, so the constitution has to require them.
+- Specs are not updated after the merge, so they become a record, not documentation.
+
+**Alternatives considered:**
+- **Keep planning each feature ad hoc:** Rejected. It is what left the gaps described above.
+- **The superpowers or ECC planning flows:** Rejected. Two planning systems in one repository would
+  compete, and space-portfolio already uses Spec Kit with good results.
+- **Specs for every change:** Rejected. A one-line fix doesn't need a plan.
